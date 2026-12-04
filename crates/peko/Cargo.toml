@@ -1,0 +1,23 @@
+[package]
+name = "peko"
+description = "Images loaded through memory and disk caches from typed requests, in the manner of Kingfisher, SDWebImage and Nuke"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+readme.workspace = true
+
+[features]
+default = ["png"]
+png = ["dep:png"]
+http = ["dep:ureq"]
+
+[dependencies]
+blake3 = "1"
+moka = { version = "0.12", features = ["sync"] }
+png = { version = "0.17", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", optional = true }
+
+[lints]
+workspace = true

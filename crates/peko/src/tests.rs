@@ -1,0 +1,581 @@
+use crate::*;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
+use std::time::Duration;
+
+/// A fresh folder for one test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("peko-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        Self(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Image {
+    let pixels = (0..width * height).flat_map(|_| rgba).collect();
+    Image::new(width, height, pixels).unwrap()
+}
+
+/// A room, named by a typed value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct Room {
+    id: u32,
+    night: bool,
+}
+
+impl Request for Room {
+    const KIND: &'static str = "test/room";
+}
+
+/// Paints rooms, counting its loads; an optional gate holds every load.
+#[derive(Default, Clone)]
+struct Painter {
+    loads: Arc<AtomicUsize>,
+    /// Loads begun, counted before the gate.
+    entered: Arc<AtomicUsize>,
+    seen: Arc<Mutex<Vec<(Room, LoadContext)>>>,
+    gate: Option<Arc<Barrier>>,
+    revision: Option<String>,
+    fail: bool,
+}
+
+impl Load<Room> for Painter {
+    fn revision(&self, _: &Room) -> Revision {
+        self.revision
+            .as_ref()
+            .map_or_else(Revision::unknown, Revision::version)
+    }
+
+    fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = &self.gate {
+            gate.wait();
+        }
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        self.seen.lock().unwrap().push((room.clone(), *cx));
+        if self.fail {
+            return Err("no paint".into());
+        }
+        let shade = if room.night { 20 } else { 200 };
+        Ok(Loaded::Image(solid(8, 4, [shade, room.id as u8, 0, 255])))
+    }
+}
+
+fn pipeline() -> Pipeline {
+    Pipeline::builder().build()
+}
+
+#[test]
+fn a_typed_request_reaches_its_loader_and_memory() {
+    let painter = Painter::default();
+    let rooms = pipeline().register(painter.clone());
+    let room = Room { id: 7, night: true };
+    let image = rooms.request(room.clone()).wait().unwrap();
+    assert_eq!(image.rgba()[..4], [20, 7, 0, 255]);
+    assert_eq!(painter.seen.lock().unwrap()[0].0, room);
+    // Memory answers the second time.
+    assert!(rooms.request(room.clone()).cached().is_some());
+    rooms.request(room).wait().unwrap();
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_request_alone_finds_its_registered_loader() {
+    let pipeline = pipeline();
+    let room = Room {
+        id: 9,
+        night: false,
+    };
+    let error = pipeline.request(room.clone()).wait().unwrap_err();
+    assert_eq!(error.kind(), "test/room");
+    let painter = Painter::default();
+    pipeline.register::<Room>(painter.clone());
+    assert!(pipeline.request(room.clone()).wait().is_ok());
+    assert!(pipeline.images::<Room>().is_some());
+    // A string asks for a URL, a path for a file.
+    let url = pipeline.request("https://example.com/a.png");
+    assert_eq!(
+        url.key().request::<Url>(),
+        Some(&Url("https://example.com/a.png".into()))
+    );
+    let file = pipeline.request(Path::new("a.png"));
+    assert_eq!(file.key().kind(), "peko/file");
+}
+
+/// Run a future on this thread, parked between wakes.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Arc::new(Unpark(std::thread::current())).into();
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        std::thread::park();
+    }
+}
+
+#[test]
+fn a_task_is_awaited_without_a_runtime() {
+    let gate = Arc::new(Barrier::new(2));
+    let rooms = pipeline().register(Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    });
+    let task = rooms
+        .request(Room {
+            id: 8,
+            night: false,
+        })
+        .start();
+    let opener = std::thread::spawn(move || gate.wait());
+    assert!(block_on(task.into_future()).is_ok());
+    opener.join().unwrap();
+}
+
+#[test]
+fn the_same_request_at_once_loads_once() {
+    let gate = Arc::new(Barrier::new(2));
+    let painter = Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    };
+    let rooms = pipeline().register(painter.clone());
+    let room = Room {
+        id: 1,
+        night: false,
+    };
+    let tasks: Vec<Task> = (0..5)
+        .map(|_| rooms.request(room.clone()).start())
+        .collect();
+    gate.wait();
+    for task in &tasks {
+        assert!(task.wait().is_ok());
+    }
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn processing_is_part_of_the_key_and_tells_the_target() {
+    let painter = Painter::default();
+    let rooms = pipeline().register(painter.clone());
+    let room = Room {
+        id: 2,
+        night: false,
+    };
+    let small = rooms
+        .request(room.clone())
+        .resize(Resize::contain(4, 4))
+        .wait()
+        .unwrap();
+    assert_eq!((small.width(), small.height()), (4, 2));
+    let full = rooms.request(room).wait().unwrap();
+    assert_eq!((full.width(), full.height()), (8, 4));
+    let seen = painter.seen.lock().unwrap();
+    assert_eq!(seen[0].1.target, Some((4, 4)));
+    assert_eq!(seen[1].1.target, None);
+}
+
+#[test]
+fn a_task_dropped_before_its_load_starts_skips_it() {
+    // One thread, held by the first load until the gate opens.
+    let gate = Arc::new(Barrier::new(2));
+    let painter = Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    };
+    struct OneLane(Painter);
+    impl Load<Room> for OneLane {
+        fn lane(&self, _: &Room) -> Lane {
+            Lane::new("one", 1)
+        }
+        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+            self.0.load(room, cx)
+        }
+    }
+    let rooms = pipeline().register(OneLane(painter.clone()));
+    let first = rooms
+        .request(Room {
+            id: 1,
+            night: false,
+        })
+        .start();
+    drop(
+        rooms
+            .request(Room {
+                id: 2,
+                night: false,
+            })
+            .start(),
+    );
+    gate.wait();
+    first.wait().unwrap();
+    // The third load runs after the second was skipped.
+    let third = rooms
+        .request(Room {
+            id: 3,
+            night: false,
+        })
+        .start();
+    gate.wait();
+    third.wait().unwrap();
+    let seen: Vec<u32> = painter
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.0.id)
+        .collect();
+    assert_eq!(seen, [1, 3]);
+}
+
+#[test]
+fn a_failure_is_answered_from_memory_then_retried() {
+    let painter = Painter {
+        fail: true,
+        ..Painter::default()
+    };
+    let rooms = Pipeline::builder()
+        .retry_after(Duration::from_millis(50))
+        .build()
+        .register(painter.clone());
+    let room = Room {
+        id: 3,
+        night: false,
+    };
+    let error = rooms.request(room.clone()).wait().unwrap_err();
+    assert_eq!(error.kind(), "test/room");
+    assert_eq!(error.message(), "no paint");
+    assert!(rooms.request(room.clone()).wait().is_err());
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(rooms.request(room).wait().is_err());
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 2);
+}
+
+/// A thumbnail tried as a picture first, then as a render.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct Thumbnail(Room);
+
+impl Request for Thumbnail {
+    const KIND: &'static str = "test/thumbnail";
+}
+
+/// The game's picture of a room, and a render of it: kinds of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct Picture(Room);
+
+impl Request for Picture {
+    const KIND: &'static str = "test/picture";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct Render(Room);
+
+impl Request for Render {
+    const KIND: &'static str = "test/render";
+}
+
+impl Load<Picture> for Painter {
+    fn load(&self, request: &Picture, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        Load::<Room>::load(self, &request.0, cx)
+    }
+}
+
+impl Load<Render> for Painter {
+    fn load(&self, request: &Render, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        Load::<Room>::load(self, &request.0, cx)
+    }
+}
+
+struct Thumbnails {
+    pictures: Images<Picture>,
+    renders: Images<Render>,
+}
+
+impl Load<Thumbnail> for Thumbnails {
+    fn load(&self, request: &Thumbnail, _: &LoadContext) -> Result<Loaded, LoadError> {
+        Ok(Loaded::Alternatives(vec![
+            self.pictures.alternative(Picture(request.0.clone())),
+            self.renders.alternative(Render(request.0.clone())),
+        ]))
+    }
+}
+
+#[test]
+fn alternatives_are_tried_in_order() {
+    let pictures = Painter {
+        fail: true,
+        ..Painter::default()
+    };
+    let renders = Painter::default();
+    let pipeline = pipeline();
+    let thumbnails = pipeline.register(Thumbnails {
+        pictures: pipeline.register(pictures.clone()),
+        renders: pipeline.register(renders.clone()),
+    });
+    let image = thumbnails
+        .request(Thumbnail(Room {
+            id: 4,
+            night: false,
+        }))
+        .resize(Resize::contain(2, 2))
+        .wait()
+        .unwrap();
+    assert_eq!((image.width(), image.height()), (2, 1));
+    assert_eq!(pictures.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(renders.loads.load(Ordering::SeqCst), 1);
+    // The render is processed as the thumbnail asked.
+    assert_eq!(renders.seen.lock().unwrap()[0].1.target, Some((2, 2)));
+
+    // With every alternative failing, the error names each reason.
+    let pipeline = self::pipeline();
+    let failing = pipeline.register(Thumbnails {
+        pictures: pipeline.register(pictures.clone()),
+        renders: pipeline.register(pictures),
+    });
+    let error = failing
+        .request(Thumbnail(Room {
+            id: 5,
+            night: false,
+        }))
+        .wait()
+        .unwrap_err();
+    assert_eq!(error.kind(), "test/thumbnail");
+    assert_eq!(
+        error.message(),
+        "test/picture: no paint; test/render: no paint"
+    );
+}
+
+#[test]
+fn disk_keeps_images_per_revision_across_pipelines() {
+    let folder = Folder::new("revision");
+    let open = |revision: &str| {
+        let painter = Painter {
+            revision: Some(revision.into()),
+            ..Painter::default()
+        };
+        let pipeline = Pipeline::builder()
+            .disk(FileDisk::new(&folder.0, u64::MAX))
+            .build();
+        (pipeline.register(painter.clone()), painter)
+    };
+    let room = Room { id: 6, night: true };
+    let (rooms, painter) = open("1");
+    let made = rooms.request(room.clone()).wait().unwrap();
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
+    let (rooms, painter) = open("1");
+    assert_eq!(rooms.request(room.clone()).wait().unwrap(), made);
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 0);
+    let (rooms, painter) = open("2");
+    rooms.request(room).wait().unwrap();
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_unknown_revision_stays_in_memory() {
+    let folder = Folder::new("unknown");
+    let rooms = Pipeline::builder()
+        .disk(FileDisk::new(&folder.0, u64::MAX))
+        .build()
+        .register(Painter::default());
+    rooms
+        .request(Room {
+            id: 1,
+            night: false,
+        })
+        .wait()
+        .unwrap();
+    assert!(!folder.0.exists());
+}
+
+#[test]
+fn invalidating_drops_matching_images() {
+    let painter = Painter::default();
+    let rooms = pipeline().register(painter.clone());
+    for id in [1, 2] {
+        rooms.request(Room { id, night: false }).wait().unwrap();
+    }
+    rooms.invalidate(|room| room.id == 1);
+    rooms
+        .request(Room {
+            id: 1,
+            night: false,
+        })
+        .wait()
+        .unwrap();
+    rooms
+        .request(Room {
+            id: 2,
+            night: false,
+        })
+        .wait()
+        .unwrap();
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn files_load_again_when_they_change() {
+    let folder = Folder::new("files");
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let path = folder.0.join("a.png");
+    std::fs::write(&path, Png.encode(&solid(3, 3, [1, 2, 3, 255])).unwrap()).unwrap();
+    let files = Pipeline::builder()
+        .disk(FileDisk::new(folder.0.join("cache"), u64::MAX))
+        .build()
+        .register(FileLoader);
+    let image = files.request(FilePath(path.clone())).wait().unwrap();
+    assert_eq!(image.rgba()[..4], [1, 2, 3, 255]);
+    assert_eq!(
+        Revision::file(&path),
+        Revision::file(&path),
+        "a file's revision is stable"
+    );
+    assert!(!Revision::file(Path::new("missing.png")).is_known());
+}
+
+#[test]
+fn bytes_decode_by_their_format() {
+    let bytes = pipeline().register(BytesLoader);
+    let png = Png.encode(&solid(2, 2, [9, 8, 7, 6])).unwrap();
+    let image = bytes
+        .request(Bytes {
+            id: "a".into(),
+            data: png.into(),
+        })
+        .wait()
+        .unwrap();
+    assert_eq!(image.rgba()[..4], [9, 8, 7, 6]);
+    let raw = Raw.encode(&solid(1, 1, [4, 4, 4, 4])).unwrap();
+    let image = bytes
+        .request(Bytes {
+            id: "b".into(),
+            data: raw.into(),
+        })
+        .wait()
+        .unwrap();
+    assert_eq!(image.rgba(), [4, 4, 4, 4]);
+    let error = bytes
+        .request(Bytes {
+            id: "c".into(),
+            data: b"not an image".to_vec().into(),
+        })
+        .wait()
+        .unwrap_err();
+    assert_eq!(error.message(), "unknown image format");
+}
+
+#[test]
+fn resize_contains_covers_and_averages() {
+    // Left half red, right half clear: a clear half adds no color.
+    let mut rgba = Vec::new();
+    for _ in 0..2 {
+        rgba.extend([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    let image = Image::new(4, 2, rgba).unwrap();
+    let one = crate::process::apply(&[Step::Resize(Resize::contain(1, 1))], image.clone());
+    assert_eq!((one.width(), one.height()), (1, 1));
+    assert_eq!(one.rgba(), [255, 0, 0, 128]);
+    let cover = crate::process::apply(&[Step::Resize(Resize::cover(2, 2))], image.clone());
+    assert_eq!((cover.width(), cover.height()), (2, 2));
+    assert_eq!(cover.rgba()[..4], [255, 0, 0, 255]);
+    assert_eq!(cover.rgba()[4..8], [0, 0, 0, 0]);
+    // Smaller images keep their size unless told to grow.
+    let same = crate::process::apply(&[Step::Resize(Resize::contain(40, 40))], image.clone());
+    assert_eq!(same, image);
+    let grown = crate::process::apply(&[Step::Resize(Resize::contain(8, 8).upscale(true))], image);
+    assert_eq!((grown.width(), grown.height()), (8, 4));
+}
+
+#[test]
+fn file_disk_trims_the_least_recently_used() {
+    let folder = Folder::new("evict");
+    let entry = |i: u32| DiskKey::new(format!("entry {i}"));
+    let probe = FileDisk::new(&folder.0, u64::MAX);
+    probe.put(&entry(9), &[0; 100]).unwrap();
+    let size = std::fs::read_dir(&folder.0)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .metadata()
+        .unwrap()
+        .len();
+    std::fs::remove_dir_all(&folder.0).unwrap();
+
+    let disk = FileDisk::new(&folder.0, size * 3 + size / 2);
+    for i in 0..3 {
+        disk.put(&entry(i), &[i as u8; 100]).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(disk.get(&entry(0)).unwrap(), Some(vec![0; 100]));
+    std::thread::sleep(Duration::from_millis(20));
+    disk.put(&entry(3), &[3; 100]).unwrap();
+    assert!(disk.get(&entry(0)).unwrap().is_some());
+    assert_eq!(disk.get(&entry(1)).unwrap(), None);
+    assert!(disk.get(&entry(3)).unwrap().is_some());
+    assert_eq!(disk.get(&DiskKey::new("absent")).unwrap(), None);
+}
+
+#[test]
+fn priority_then_newest_runs_first() {
+    let gate = Arc::new(Barrier::new(2));
+    let painter = Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    };
+    struct Narrow(Painter);
+    impl Load<Room> for Narrow {
+        fn lane(&self, _: &Room) -> Lane {
+            Lane::new("narrow", 1)
+        }
+        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+            self.0.load(room, cx)
+        }
+    }
+    let rooms = pipeline().register(Narrow(painter.clone()));
+    let room = |id| Room { id, night: false };
+    let _first = rooms.request(room(0)).start();
+    // Let the first load take the thread before queueing the rest.
+    while painter.entered.load(Ordering::SeqCst) == 0 {
+        std::thread::yield_now();
+    }
+    let tasks = [
+        rooms.request(room(1)).priority(Priority::Low).start(),
+        rooms.request(room(2)).start(),
+        rooms.request(room(3)).start(),
+        rooms.request(room(4)).priority(Priority::High).start(),
+    ];
+    for _ in 0..5 {
+        gate.wait();
+    }
+    for task in &tasks {
+        task.wait().unwrap();
+    }
+    let order: Vec<u32> = painter
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.0.id)
+        .collect();
+    assert_eq!(order, [0, 4, 3, 2, 1]);
+}

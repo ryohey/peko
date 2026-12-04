@@ -1,0 +1,329 @@
+//! The pipeline, its typed handles and requests being asked.
+
+use crate::lane::LaneQueue;
+use crate::run::Run;
+use crate::task::Job;
+use crate::{
+    Alternative, CacheKey, Decoder, DiskStorage, Encoder, Error, IntoRequest, Lane, Load,
+    MemoryStorage, MokaMemory, Outcome, Priority, Raw, Request, Resize, Step, Task,
+};
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Caches, codecs, lanes and the loader of each request type.
+#[derive(Clone)]
+pub struct Pipeline(Arc<Shared>);
+
+pub(crate) struct Shared {
+    pub(crate) memory: Arc<dyn MemoryStorage>,
+    pub(crate) disk: Option<Arc<dyn DiskStorage>>,
+    /// Asked first to last.
+    pub(crate) decoders: Vec<Arc<dyn Decoder>>,
+    pub(crate) encoder: Arc<dyn Encoder>,
+    lanes: Mutex<HashMap<&'static str, Arc<LaneQueue>>>,
+    /// Each request type's loader (an `Arc<dyn Load<R>>`).
+    loaders: Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>,
+    /// The load of each key in flight.
+    pub(crate) flights: Mutex<HashMap<CacheKey, Arc<Job>>>,
+    /// Failed keys and when they fail no more.
+    failures: Mutex<HashMap<CacheKey, (Arc<Error>, Instant)>>,
+    retry_after: Duration,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    /// What memory holds for `key`: its image or a recent failure.
+    pub(crate) fn cached(&self, key: &CacheKey) -> Option<Outcome> {
+        if let Some(image) = self.memory.get(key) {
+            return Some(Ok(image));
+        }
+        let failures = lock(&self.failures);
+        let (error, until) = failures.get(key)?;
+        (Instant::now() < *until).then(|| Err(error.clone()))
+    }
+
+    pub(crate) fn flights(&self) -> MutexGuard<'_, HashMap<CacheKey, Arc<Job>>> {
+        lock(&self.flights)
+    }
+
+    pub(crate) fn failed(&self, key: CacheKey, error: Arc<Error>) {
+        let mut failures = lock(&self.failures);
+        let now = Instant::now();
+        if failures.len() >= 4096 {
+            failures.retain(|_, (_, until)| *until > now);
+        }
+        failures.insert(key, (error, now + self.retry_after));
+    }
+
+    fn lane(&self, lane: Lane) -> Arc<LaneQueue> {
+        lock(&self.lanes)
+            .entry(lane.name())
+            .or_insert_with(|| LaneQueue::start(lane))
+            .clone()
+    }
+
+    fn loader<R: Request>(&self) -> Option<Arc<dyn Load<R>>> {
+        lock(&self.loaders)
+            .get(&TypeId::of::<R>())?
+            .downcast_ref::<Arc<dyn Load<R>>>()
+            .cloned()
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        for queue in lock(&self.lanes).values() {
+            queue.close();
+        }
+    }
+}
+
+impl Pipeline {
+    pub fn builder() -> Builder {
+        Builder::default()
+    }
+
+    /// Make `loader` the loader of its request type, replacing any before.
+    /// A request type names one set of images; a different loader serves a
+    /// different type.
+    pub fn register<R: Request>(&self, loader: impl Load<R>) -> Images<R> {
+        let loader: Arc<dyn Load<R>> = Arc::new(loader);
+        lock(&self.0.loaders).insert(TypeId::of::<R>(), Box::new(loader.clone()));
+        Images {
+            shared: self.0.clone(),
+            loader,
+        }
+    }
+
+    /// The handle of request type `R`, once its loader is registered.
+    pub fn images<R: Request>(&self) -> Option<Images<R>> {
+        Some(Images {
+            loader: self.0.loader()?,
+            shared: self.0.clone(),
+        })
+    }
+
+    /// Ask for an image by request alone; without a registered loader the
+    /// request fails.
+    pub fn request<I: IntoRequest>(&self, request: I) -> Ask<I::Request> {
+        Ask::new(self.0.clone(), self.0.loader(), request.into_request())
+    }
+}
+
+/// How a pipeline is made.
+pub struct Builder {
+    memory: Arc<dyn MemoryStorage>,
+    disk: Option<Arc<dyn DiskStorage>>,
+    decoders: Vec<Arc<dyn Decoder>>,
+    encoder: Arc<dyn Encoder>,
+    lanes: Vec<Lane>,
+    retry_after: Duration,
+}
+
+impl Default for Builder {
+    /// 128 MiB of memory, no disk, PNG (with the `png` feature) and raw
+    /// pixels, a failure retried after 5 s.
+    fn default() -> Self {
+        #[cfg(feature = "png")]
+        let encoder: Arc<dyn Encoder> = Arc::new(crate::Png);
+        #[cfg(not(feature = "png"))]
+        let encoder: Arc<dyn Encoder> = Arc::new(Raw);
+        Self {
+            memory: Arc::new(MokaMemory::new(128 << 20)),
+            disk: None,
+            decoders: vec![
+                #[cfg(feature = "png")]
+                Arc::new(crate::Png),
+                Arc::new(Raw),
+            ],
+            encoder,
+            lanes: Vec::new(),
+            retry_after: Duration::from_secs(5),
+        }
+    }
+}
+
+impl Builder {
+    pub fn memory(mut self, memory: impl MemoryStorage) -> Self {
+        self.memory = Arc::new(memory);
+        self
+    }
+
+    pub fn disk(mut self, disk: impl DiskStorage) -> Self {
+        self.disk = Some(Arc::new(disk));
+        self
+    }
+
+    /// A decoder asked before the ones already added.
+    pub fn decoder(mut self, decoder: impl Decoder) -> Self {
+        self.decoders.insert(0, Arc::new(decoder));
+        self
+    }
+
+    /// The format of images stored on disk.
+    pub fn encoder(mut self, encoder: impl Encoder) -> Self {
+        self.encoder = Arc::new(encoder);
+        self
+    }
+
+    /// Start a lane now (others start at their first load).
+    pub fn lane(mut self, lane: Lane) -> Self {
+        self.lanes.push(lane);
+        self
+    }
+
+    pub fn retry_after(mut self, after: Duration) -> Self {
+        self.retry_after = after;
+        self
+    }
+
+    pub fn build(self) -> Pipeline {
+        let shared = Shared {
+            memory: self.memory,
+            disk: self.disk,
+            decoders: self.decoders,
+            encoder: self.encoder,
+            lanes: Mutex::default(),
+            loaders: Mutex::default(),
+            flights: Mutex::default(),
+            failures: Mutex::default(),
+            retry_after: self.retry_after,
+        };
+        for lane in self.lanes {
+            shared.lane(lane);
+        }
+        Pipeline(Arc::new(shared))
+    }
+}
+
+/// The images of request type `R` with its loader in hand.
+pub struct Images<R: Request> {
+    shared: Arc<Shared>,
+    loader: Arc<dyn Load<R>>,
+}
+
+impl<R: Request> Clone for Images<R> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            loader: self.loader.clone(),
+        }
+    }
+}
+
+impl<R: Request> Images<R> {
+    pub fn request(&self, request: R) -> Ask<R> {
+        Ask::new(self.shared.clone(), Some(self.loader.clone()), request)
+    }
+
+    /// `request` as a fallback of another kind's load, processed as that
+    /// load's request is.
+    pub fn alternative(&self, request: R) -> Alternative {
+        let images = self.clone();
+        Alternative(Box::new(move |steps, priority| {
+            let mut ask = images.request(request).priority(priority);
+            ask.steps = steps.to_vec();
+            ask.start()
+        }))
+    }
+
+    /// Forget the images in memory (and failures) of requests `matches`.
+    pub fn invalidate(&self, matches: impl Fn(&R) -> bool + Send + Sync + 'static) {
+        let matches = Arc::new(move |key: &CacheKey| key.request::<R>().is_some_and(&matches));
+        lock(&self.shared.failures).retain(|key, _| !matches(key));
+        self.shared.memory.invalidate(matches);
+    }
+}
+
+/// A request being asked: its processing and priority, then how to wait.
+pub struct Ask<R: Request> {
+    shared: Arc<Shared>,
+    loader: Option<Arc<dyn Load<R>>>,
+    request: R,
+    steps: Vec<Step>,
+    priority: Priority,
+}
+
+impl<R: Request> Ask<R> {
+    fn new(shared: Arc<Shared>, loader: Option<Arc<dyn Load<R>>>, request: R) -> Self {
+        Self {
+            shared,
+            loader,
+            request,
+            steps: Vec::new(),
+            priority: Priority::Normal,
+        }
+    }
+
+    pub fn resize(self, resize: Resize) -> Self {
+        self.step(Step::Resize(resize))
+    }
+
+    pub fn step(mut self, step: Step) -> Self {
+        self.steps.push(step);
+        self
+    }
+
+    pub fn priority(mut self, priority: Priority) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    pub fn key(&self) -> CacheKey {
+        CacheKey::new(self.request.clone(), self.steps.clone().into())
+    }
+
+    /// What memory holds, without loading.
+    pub fn cached(&self) -> Option<Outcome> {
+        self.shared.cached(&self.key())
+    }
+
+    /// Load unless memory has it or the same load is in flight.
+    pub fn start(self) -> Task {
+        let Some(loader) = self.loader else {
+            let error = Error::new(R::KIND, "no loader registered for this request type");
+            return Task::ready(Err(Arc::new(error)));
+        };
+        let shared = self.shared;
+        let steps: Arc<[Step]> = self.steps.into();
+        let key = CacheKey::new(self.request.clone(), steps.clone());
+        let mut flights = shared.flights();
+        if let Some(outcome) = shared.cached(&key) {
+            return Task::ready(outcome);
+        }
+        if let Some(job) = flights.get(&key) {
+            return Task::join(job.clone());
+        }
+        let job = Job::new();
+        flights.insert(key.clone(), job.clone());
+        let task = Task::join(job.clone());
+        drop(flights);
+        let lane = shared.lane(loader.lane(&self.request));
+        let run = Run {
+            shared,
+            loader,
+            request: self.request,
+            steps,
+            priority: self.priority,
+            key,
+            job,
+        };
+        lane.push(self.priority, Box::new(move || run.run()));
+        task
+    }
+
+    /// Load and block until done.
+    pub fn wait(self) -> Outcome {
+        self.start().wait()
+    }
+
+    /// Load at low priority to have it cached.
+    pub fn prefetch(self) {
+        self.priority(Priority::Low).start().detach();
+    }
+}
