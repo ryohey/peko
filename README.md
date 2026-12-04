@@ -4,6 +4,68 @@ peko is an image-loading library for Rust with typed requests, image
 processing, and memory and disk caches. It is inspired by Kingfisher,
 SDWebImage, and Nuke.
 
+A view names the image it shows by a value and keeps no loading state:
+
+```rust,ignore
+peko_gpui::img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
+```
+
+Where the picture comes from, how its cache key is made, which thread
+loads it, what to fall back on and when to load it again all live behind
+that value.
+
+## Why it exists
+
+### The UI only names the image
+
+Image loading on mobile settled long ago. Kingfisher, SDWebImage and Nuke
+spent a decade arriving at the same shape: a request, processing, a memory
+cache over a disk cache, one load per key, failures handled in one place.
+The view says "this image", and everything else is the loader's.
+
+peko started from a design that got this wrong. A list of rooms needed
+thumbnails, some read from the game's own pictures, some rendered. The
+first cache worked and was fast, but the view code built the cache keys,
+knew the game's paths, scheduled the loads, kept tickets and generation
+counters, and decided when to fall back from a picture to a render. All of
+it sat in the UI layer, and that was the design's fault, not the code's.
+
+The layering it moved to:
+
+- **A request** knows what it names: a typed value, its own cache key.
+- **A loader**, bound to the request's type, knows how to make the image:
+  where its source files are, what their revision is now, which thread
+  loads it, what to try instead.
+- **The pipeline** runs the flow: memory, disk, load, process, store, one
+  load per key.
+- **Storage** keeps decoded images in memory and bytes on disk.
+- **The view** only names a request and shows the state.
+
+Domain code (the code that knows a format or a game) defines requests and
+loaders next to the data they read. The app registers the loaders once.
+Views pass values.
+
+### UI state taken elsewhere
+
+A library is worth making on its own when it takes complex state off the
+UI. peko takes loading, failure, retry, deduplication of the same load and
+"which result is newest". What disappeared from the room list when it
+moved onto peko was exactly that state: pending sets, tickets, a busy
+flag, generation numbers.
+
+Three things together make an image loader worth a crate of its own:
+
+1. **The answer is mostly settled.** The mobile loaders converged on one
+   design; there is little to invent.
+2. **It does not depend on the state-management model.** Input decides
+   output. The only contact with the UI framework is drawing, and that
+   lives in `peko-gpui`.
+3. **Without it, every app writes the same thing by hand.**
+
+Navigation, "keep only the latest result" helpers and virtualized grids
+looked like candidates too, but their right shape is still open in gpui
+and tied to its entity model, so they stay in apps for now.
+
 ## Crates
 
 | Crate | Holds | Depends on |
@@ -13,6 +75,12 @@ SDWebImage, and Nuke.
 
 `peko` enables PNG support by default. Enable the `http` feature to use
 `UrlLoader` over `ureq`. GPUI support is in the separate `peko-gpui` crate.
+
+More formats come as features (`jpeg`, `webp`, `image`). An integration
+with a UI framework is a crate rather than a feature, so gpui's versions
+never move peko's. `peko` itself knows nothing of gpui: loaders run on
+threads of their own, tests run without a window, and command-line tools
+use the same pipeline as the app.
 
 ## The five layers
 
@@ -40,6 +108,45 @@ SDWebImage, and Nuke.
    its limit). The pipeline's encoder chooses the format of stored images.
    Each kind stores processed images or original bytes; `Url` stores
    original bytes.
+
+### Why requests are types
+
+A key string is a second, untyped copy of the request. It drifts from the
+value it names, collides when two features build the same string, and
+makes invalidation a matter of string prefixes. A typed request is the
+key itself: the compiler checks its fields, `Hash + Eq` keys memory and
+in-flight loads, and its `Serialize` form (with `KIND`) keys the disk.
+Invalidation takes a predicate over the type
+(`images.invalidate(|r: &Room| r.install == old)`).
+
+`KIND` names a request type's entries on disk. Keep it when the Rust type
+is renamed; change it (`"room/2"`) to make every image of the kind again,
+for example when the way it is drawn changes. Serialization must be
+deterministic (no hash maps), because it is part of the disk key.
+
+### Why loaders are bound by type
+
+The pipeline keeps one loader per request type. A request alone finds its
+loader, so the view never holds a handle, a loader or a closure. A request
+type names one set of images: two ways of making an image are two request
+types, which keeps a key from meaning different pixels depending on who
+asked.
+
+A loader is an ordinary value with fields, so what it needs (an archive
+reader, a renderer, a client for data queries) is passed when it is
+registered, once, where the app is set up.
+
+### Why processing is part of the key
+
+`Resize` is a value, and the chain of steps is part of the cache key: the
+same picture at 192×128 and at 64×64 are two entries, each kept already
+resized. A thumbnail grid then decodes small images from disk, not large
+ones it has to shrink again.
+
+The loader sees the first step's target size in `LoadContext::target`. A
+source that can make a small image cheaply (a texture's smaller mip, a
+renderer drawing at the tile's size) uses it instead of making a large one
+to throw away.
 
 ## Use
 
@@ -79,6 +186,191 @@ no loader registered fails with an error naming its kind.
 `register` also returns the handle `Images<R>`, for loaders that name
 alternatives (`images.alternative(request)`) and for invalidation.
 
+### A request and its loader
+
+A picture stored inside an archive, read through a shared reader:
+
+```rust,ignore
+use peko::{Lane, Load, LoadContext, LoadError, Loaded, Request, Revision};
+use serde::Serialize;
+use std::path::PathBuf;
+
+/// The picture `name` inside the archive at `archive`.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct ArchivePicture {
+    pub archive: PathBuf,
+    pub name: String,
+}
+
+impl Request for ArchivePicture {
+    const KIND: &'static str = "archive-picture";
+}
+
+pub struct ArchivePictures {
+    archives: SharedArchives, // opened archives, kept and shared
+}
+
+impl Load<ArchivePicture> for ArchivePictures {
+    fn revision(&self, request: &ArchivePicture) -> Revision {
+        Revision::file(&request.archive)
+    }
+
+    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        let archive = self.archives.open(&request.archive)?; // opened once, shared
+        let texture = archive.texture(&request.name)?;
+        Ok(Loaded::Image(texture.decode_near(cx.target)?))
+    }
+}
+```
+
+Registered once where the app is set up:
+
+```rust,ignore
+let pipeline = Pipeline::builder()
+    .memory(MokaMemory::new(256 << 20))
+    .disk(FileDisk::new(cache_dir.join("peko"), 512 << 20))
+    .build();
+let pictures = pipeline.register(ArchivePictures { archives });
+```
+
+### Alternatives
+
+A thumbnail that prefers a picture the source already has and renders
+one otherwise is a request of its own whose load names the others:
+
+```rust,ignore
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RoomThumbnail {
+    pub room: RoomId,
+}
+
+impl Request for RoomThumbnail {
+    const KIND: &'static str = "room-thumbnail";
+}
+
+pub struct Thumbnails {
+    pictures: Images<ArchivePicture>,
+    renders: Images<RoomRender>,
+}
+
+impl Load<RoomThumbnail> for Thumbnails {
+    /// The picture or render it comes to is kept on disk as itself.
+    fn store(&self, _: &RoomThumbnail) -> Store {
+        Store::Nothing
+    }
+
+    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, LoadError> {
+        let mut alternatives = Vec::new();
+        if let Some(picture) = picture_of(&request.room) {
+            alternatives.push(self.pictures.alternative(picture));
+        }
+        alternatives.push(self.renders.alternative(RoomRender { room: request.room.clone() }));
+        Ok(Loaded::Alternatives(alternatives))
+    }
+}
+```
+
+Each alternative is a full request of its own kind: deduplicated, cached
+and stored under its own key, with the outer request's processing applied.
+The first image wins; when every alternative fails, the error lists each
+one's message. When the outer kind stores processed images, the winner is
+also stored under the outer key, so the next launch skips the choice.
+
+### A renderer on its own lane
+
+```rust,ignore
+const RENDER: Lane = Lane::new("room-render", 1);
+
+impl Load<RoomRender> for Renders {
+    fn lane(&self, _: &RoomRender) -> Lane {
+        RENDER
+    }
+
+    fn revision(&self, request: &RoomRender) -> Revision {
+        Revision::version(RECIPE).and(Revision::file(&request.scene_file))
+    }
+
+    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        VIEWPORT.with(|viewport| viewport.render(&request.room, cx.target))
+    }
+}
+
+thread_local! {
+    static VIEWPORT: Viewport = Viewport::new();
+}
+```
+
+A renderer that owns one GPU context takes a lane of width 1, and can keep
+its context in a `thread_local` because its loads always run on the same
+thread. `RECIPE` is a version bumped when the way rooms are drawn changes,
+which moves every render's disk key.
+
+## Writing requests and loaders
+
+- **Revision: what the sources are now.** It is part of the disk key, so
+  a changed source misses on disk and is made again. `Revision::file`
+  (path, size, modification time), `Revision::version(v)` (a recipe's
+  version), `Revision::fixed()` (the value says it all: an immutable URL,
+  bytes by id), combined with `and`. `Revision::unknown()` keeps the image
+  in memory only: an image whose freshness cannot be told is never served
+  from disk.
+- **The revision runs on the lane**, not on the caller's thread, so a
+  `stat` never blocks a frame.
+- **Store: what is kept on disk.** `Processed` (the default) keeps the
+  resized image, encoded by the pipeline's encoder. `Original` keeps the
+  bytes as loaded and processes them again on each read, for sources that
+  are dear to fetch and cheap to decode, such as URLs. `Nothing` keeps
+  nothing, for requests whose alternatives store themselves.
+- **Lanes: where it runs.** `Lane::IO` (four threads) reads and decodes.
+  Work that must stay on one thread, or that should not crowd out reading,
+  gets a lane of its own. Lanes start at their first load, or at build
+  with `Builder::lane`.
+- **Share heavy resources below the requests.** Requests are fine-grained,
+  one per picture; what they read underneath should be shared. Pictures
+  stored in one large archive were first loaded by opening the archive
+  for each picture. Sharing the opened archive in a cache and having each
+  load cut out only its texture took 39 pictures from 51–57 ms to 12–13 ms
+  in total (0.7–0.9 ms each). The request stays small; the cost is paid
+  once underneath.
+- **Images drawn every frame do not belong here.** A live portrait that
+  changes each frame gains nothing from a cache keyed by request.
+- **One request type, one set of images.** Two ways to make an image are
+  two types, each with its own `KIND`.
+
+## The flow
+
+```text
+img(request) ─▶ memory ──hit──▶ draw
+                  │ miss
+                  ▼
+        in flight for this key? ──yes──▶ join it
+                  │ no
+                  ▼
+             lane (priority, newest first)
+                  │
+        revision ─▶ disk (processed) ─▶ disk (original) ─▶ load ─▶ process ─▶ store
+                                                        │
+                                                        └─ alternatives: each a request of its own
+```
+
+- **Memory first, on the caller's thread.** `Ask::cached` reads memory
+  only; a frame never touches the disk.
+- **One load per key.** A second request for a key in flight joins the
+  first load's `Task`.
+- **Skipped before it starts, finished once started.** When every task of
+  a load is dropped before its lane picks it up, the load is skipped. A
+  started load finishes and is cached: a row that leaves the screen for
+  one frame while scrolling does not throw away a decode or a render.
+- **Priority, then the newest.** Within a lane, higher `Priority` first,
+  then the most recent request. While scrolling, the rows just shown load
+  before the ones already scrolled past.
+- **Prefetch.** `ask.prefetch()` starts the load at low priority and
+  detaches it, so it is cached without anyone waiting.
+
+`Task` is the wait for one image: `wait()` blocks, `on_done(f)` calls back
+on the thread that finishes it, `outcome()` peeks, `detach()` lets it
+finish unwatched, and it is a future (`IntoFuture`) in any async runtime.
+
 ## Failures and freshness
 
 A failed load is kept in memory with a retry time, never on disk; its error
@@ -86,11 +378,43 @@ keeps the kind and the source's message. A revision is part of the disk key,
 so a changed source file misses. A request whose revision cannot be told is
 kept in memory only.
 
+The retry time is 5 s by default (`Builder::retry_after`). Until then the
+same request fails at once from memory instead of loading again in every
+frame. `images.invalidate(|r| ..)` forgets the images in memory and the
+failures of the requests that match.
+
+## Disk storage
+
+`FileDisk` keeps one file per key in a folder:
+
+- named by the first 32 hex digits of the key's BLAKE3 hash, `.peko`;
+- starting with `PEKO_DS1`, the key's length and text, then the bytes, so a
+  hash collision or a damaged file reads as a miss and is removed;
+- written whole under a temporary name and renamed into place, so a
+  reader never sees half a file and a crash leaves at most a temporary
+  file, which a trim removes once it is ten minutes old;
+- marked used on each read (its modification time), and past the limit
+  the least recently used go, down to three quarters of the limit so the
+  next writes do not trim again.
+
+The disk key is the kind, the request's JSON, the revision and the
+processing (or `original`), one per line. It is readable in the file's
+header, which makes the cache easy to inspect.
+
+`PEKO_RAW` is the uncompressed format (`Raw`): fast and large, always
+available. With the `png` feature, stored images are PNGs with fast
+compression; the decoders are asked in order (`Builder::decoder` adds one
+in front).
+
 ## Standard requests
 
 `Url` (loaded by `UrlLoader` with feature `http`, or by a loader over the
 app's own HTTP client; its bytes are kept on disk), `FilePath` (revision:
 size and modification time), `Bytes` (an id and encoded bytes).
+
+`IntoRequest` lets a string stand for a `Url` and a path for a
+`FilePath`: `img("https://example.com/a.png")`, `img(Path::new("a.png"))`.
+Their kinds are `peko/url`, `peko/file` and `peko/bytes`.
 
 ## In gpui
 
@@ -102,6 +426,66 @@ released from the GPU when evicted.
 Each image takes an `.id(..)`, unique among its siblings: gpui keeps an
 `Img`'s loading state (its `with_loading` view, the wait for the load) in
 element state, which only an element with an id has.
+
+```rust,ignore
+use gpui::*;
+use peko_gpui::img; // shadows gpui::img from `use gpui::*`
+
+peko_gpui::init(cx, pipeline);
+
+img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
+img("https://example.com/a.png").id("avatar")
+peko_gpui::image(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
+```
+
+- **gpui's own `Img`.** Sizing, `object_fit`, rounding, `with_loading`
+  and `with_fallback` are written as with `gpui::img`. peko adds where the
+  pixels come from and nothing else.
+- **Views hold nothing.** No entity, handle or subscription: the view
+  that drew the image is remembered with the key and notified once the
+  load lands.
+- **Drawn images have their own budget.** The BGRA frames gpui uploads
+  are kept per key, least recently drawn out past 128 MiB by default
+  (`init_with_limit`), and dropped from the GPU when evicted. Decoded RGBA
+  images stay in the pipeline's memory storage.
+- **Why the id matters.** Without an id, gpui cannot keep the loading
+  state, so a `with_loading` view never shows and nothing waits for the
+  image. UI test tools that wait until "nothing is loading" then return
+  before the image is in. Give every peko image an id.
+
+## Compared with the mobile loaders
+
+| Kingfisher / SDWebImage / Nuke | peko |
+|---|---|
+| `Source`, `ImageRequest`, a URL | a typed `Request`; strings and paths through `IntoRequest` |
+| custom data providers | `impl Load<R>`, bound by type |
+| processors (`DownsamplingImageProcessor`, `ImageProcessing`) | `Step` values in the key; `LoadContext::target` for the source |
+| memory cache + disk cache | `MemoryStorage` (moka) + `DiskStorage` (`FileDisk`) |
+| original vs processed on disk | `Store::Original` / `Store::Processed` |
+| a placeholder image, alternative sources | `Loaded::Alternatives`; gpui's `with_loading` / `with_fallback` |
+| download priority, prefetchers | `Priority`, lanes, `prefetch` |
+| task coalescing | one load per key, skipped before start, finished after |
+
+gpui-query, which brings TanStack Query to gpui, keys by strings and
+takes the fetch at the call site; with it the keys and the loading come
+back into the view, which is what peko moves out. For data that is not an
+image, see cx-query, a separate library in the same style.
+
+## Next
+
+What is left is mostly what the mobile loaders already have:
+
+- **Prefetching for lists**: load a little past the visible range
+  (`UICollectionViewDataSourcePrefetching`), given the range a virtual
+  list shows.
+- **Animated images**: GIF, APNG and animated WebP, frame by frame.
+- **Decoding small**: read a large image at the size shown instead of
+  decoding it whole and shrinking it (ImageIO's thumbnails). `Resize`
+  today decodes the whole image first; `LoadContext::target` already lets
+  a source do better.
+- **Memory pressure**: release memory caches when the system asks.
+- **Placeholders**: blurhash or thumbhash shown while the image loads.
+- **More formats** as features: `jpeg`, `webp`, `image`.
 
 ## Development
 
