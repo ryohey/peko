@@ -75,7 +75,7 @@ impl Load<Bytes> for BytesLoader {
 }
 
 /// An image at a URL, taken to never change; its bytes are kept on disk.
-/// Loaded by [`UrlLoader`] (feature `http`) or a loader over an app's own
+/// Loaded by `UrlLoader` (feature `http`) or a loader over an app's own
 /// HTTP client.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Url(pub String);

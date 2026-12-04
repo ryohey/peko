@@ -436,8 +436,8 @@ fn invalidating_drops_matching_images() {
 fn files_load_again_when_they_change() {
     let folder = Folder::new("files");
     std::fs::create_dir_all(&folder.0).unwrap();
-    let path = folder.0.join("a.png");
-    std::fs::write(&path, Png.encode(&solid(3, 3, [1, 2, 3, 255])).unwrap()).unwrap();
+    let path = folder.0.join("a.raw");
+    std::fs::write(&path, Raw.encode(&solid(3, 3, [1, 2, 3, 255])).unwrap()).unwrap();
     let files = Pipeline::builder()
         .disk(FileDisk::new(folder.0.join("cache"), u64::MAX))
         .build()
@@ -455,15 +455,18 @@ fn files_load_again_when_they_change() {
 #[test]
 fn bytes_decode_by_their_format() {
     let bytes = pipeline().register(BytesLoader);
-    let png = Png.encode(&solid(2, 2, [9, 8, 7, 6])).unwrap();
-    let image = bytes
-        .request(Bytes {
-            id: "a".into(),
-            data: png.into(),
-        })
-        .wait()
-        .unwrap();
-    assert_eq!(image.rgba()[..4], [9, 8, 7, 6]);
+    #[cfg(feature = "png")]
+    {
+        let png = Png.encode(&solid(2, 2, [9, 8, 7, 6])).unwrap();
+        let image = bytes
+            .request(Bytes {
+                id: "a".into(),
+                data: png.into(),
+            })
+            .wait()
+            .unwrap();
+        assert_eq!(image.rgba()[..4], [9, 8, 7, 6]);
+    }
     let raw = Raw.encode(&solid(1, 1, [4, 4, 4, 4])).unwrap();
     let image = bytes
         .request(Bytes {
