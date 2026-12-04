@@ -24,6 +24,8 @@ mod standard;
 mod storage;
 mod task;
 
+#[cfg(feature = "jpeg")]
+pub use codec::Jpeg;
 #[cfg(feature = "png")]
 pub use codec::Png;
 pub use codec::{Decoder, Encoder, Raw};

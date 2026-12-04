@@ -486,6 +486,114 @@ fn bytes_decode_by_their_format() {
     assert_eq!(error.message(), "unknown image format");
 }
 
+#[cfg(all(feature = "http", feature = "png"))]
+#[test]
+fn downloads_png_and_keeps_its_original_on_disk() {
+    let bytes = Png.encode(&solid(3, 2, [10, 20, 30, 255])).unwrap();
+    let (url, server) = serve_image("200 OK", bytes);
+    let folder = Folder::new("url");
+    let pipeline = || {
+        let pipeline = Pipeline::builder()
+            .disk(FileDisk::new(&folder.0, u64::MAX))
+            .build();
+        pipeline.register(UrlLoader::default());
+        pipeline
+    };
+
+    let first = pipeline();
+    let image = first.request(url.clone()).wait().unwrap();
+    server.join().unwrap();
+    assert_eq!((image.width(), image.height()), (3, 2));
+    assert_eq!(image.rgba()[..4], [10, 20, 30, 255]);
+    assert!(Arc::ptr_eq(
+        &image,
+        &first.request(url.clone()).wait().unwrap()
+    ));
+
+    let from_disk = pipeline().request(url).wait().unwrap();
+    assert_eq!(from_disk, image);
+}
+
+#[cfg(all(feature = "http", feature = "jpeg"))]
+#[test]
+fn downloads_jpeg() {
+    use ::image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+
+    let mut bytes = Vec::new();
+    JpegEncoder::new(&mut bytes)
+        .write_image(&[80; 18], 3, 2, ExtendedColorType::Rgb8)
+        .unwrap();
+    let (url, server) = serve_image("200 OK", bytes);
+    let pipeline = pipeline();
+    pipeline.register(UrlLoader::default());
+    let image = pipeline.request(url).wait().unwrap();
+    server.join().unwrap();
+    assert_eq!((image.width(), image.height()), (3, 2));
+    assert_eq!(image.rgba()[..4], [80, 80, 80, 255]);
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn a_failed_download_is_not_written_to_disk() {
+    let folder = Folder::new("failed-url");
+    let pipeline = Pipeline::builder()
+        .disk(FileDisk::new(&folder.0, u64::MAX))
+        .build();
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build(),
+    );
+    pipeline.register(UrlLoader::new(agent));
+
+    let (url, server) = serve_image("404 Not Found", b"missing".to_vec());
+    let error = pipeline.request(url).wait().unwrap_err();
+    server.join().unwrap();
+    assert!(error.message().contains("404"));
+
+    let (url, server) = serve_image("200 OK", b"not an image".to_vec());
+    let error = pipeline.request(url).wait().unwrap_err();
+    server.join().unwrap();
+    assert_eq!(error.message(), "unknown image format");
+    assert!(!folder.0.exists());
+}
+
+#[cfg(feature = "http")]
+fn serve_image(status: &'static str, bytes: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/image", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .unwrap()
+                .starts_with("GET /image HTTP/1.")
+        );
+        for line in lines {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        )
+        .unwrap();
+        stream.write_all(&bytes).unwrap();
+    });
+    (url, server)
+}
+
 #[test]
 fn resize_contains_covers_and_averages() {
     // Left half red, right half clear: a clear half adds no color.

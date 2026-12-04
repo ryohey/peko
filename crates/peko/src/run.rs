@@ -83,10 +83,11 @@ impl<R: Request> Run<R> {
         let image = match loaded {
             Loaded::Image(image) => image,
             Loaded::Bytes(bytes) => {
+                let image = self.shared.decode(&bytes)?;
                 if let (Some(key), Some(disk)) = (&original, &self.shared.disk) {
                     disk.put(key, &bytes).ok();
                 }
-                self.shared.decode(&bytes)?
+                image
             }
             Loaded::Alternatives(list) => return Ok(Produced::Alternatives(list, processed)),
         };

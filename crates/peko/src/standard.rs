@@ -125,7 +125,8 @@ impl IntoRequest for &std::path::Path {
     }
 }
 
-/// Fetches [`Url`]s over HTTP with `ureq`.
+/// Fetches [`Url`]s over HTTP or HTTPS on a dedicated lane.
+/// The default agent times out after 30 seconds per request.
 #[cfg(feature = "http")]
 #[derive(Debug, Clone)]
 pub struct UrlLoader(ureq::Agent);
@@ -133,7 +134,10 @@ pub struct UrlLoader(ureq::Agent);
 #[cfg(feature = "http")]
 impl Default for UrlLoader {
     fn default() -> Self {
-        Self(ureq::Agent::new_with_defaults())
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .build();
+        Self::new(ureq::Agent::new_with_config(config))
     }
 }
 
@@ -146,6 +150,10 @@ impl UrlLoader {
 
 #[cfg(feature = "http")]
 impl Load<Url> for UrlLoader {
+    fn lane(&self, _: &Url) -> crate::Lane {
+        crate::Lane::new("http", 4)
+    }
+
     fn revision(&self, _: &Url) -> Revision {
         Revision::fixed()
     }
@@ -156,6 +164,9 @@ impl Load<Url> for UrlLoader {
 
     fn load(&self, request: &Url, _: &LoadContext) -> Result<Loaded, LoadError> {
         let mut response = self.0.get(&request.0).call()?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP status {}", response.status()).into());
+        }
         Ok(Loaded::Bytes(response.body_mut().read_to_vec()?))
     }
 }

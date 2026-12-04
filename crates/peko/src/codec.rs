@@ -44,6 +44,23 @@ impl Encoder for Raw {
     }
 }
 
+/// JPEG decoded to RGBA8.
+#[cfg(feature = "jpeg")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Jpeg;
+
+#[cfg(feature = "jpeg")]
+impl Decoder for Jpeg {
+    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, LoadError>> {
+        bytes.starts_with(&[0xff, 0xd8, 0xff]).then(|| {
+            let pixels =
+                image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?.into_rgba8();
+            Image::new(pixels.width(), pixels.height(), pixels.into_raw())
+                .ok_or_else(|| "JPEG size mismatch".into())
+        })
+    }
+}
+
 /// PNG: any PNG read as RGBA8, written as RGBA8 with fast compression.
 #[cfg(feature = "png")]
 #[derive(Debug, Clone, Copy, Default)]

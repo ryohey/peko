@@ -9,15 +9,21 @@ readme.workspace = true
 [features]
 default = ["png"]
 png = ["dep:png"]
+jpeg = ["dep:image"]
 http = ["dep:ureq"]
 
 [dependencies]
 blake3 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 moka = { version = "0.12", features = ["sync"] }
 png = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", optional = true }
+
+[[example]]
+name = "load_url"
+required-features = ["http"]
 
 [lints]
 workspace = true

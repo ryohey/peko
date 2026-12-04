@@ -139,6 +139,8 @@ impl Default for Builder {
             decoders: vec![
                 #[cfg(feature = "png")]
                 Arc::new(crate::Png),
+                #[cfg(feature = "jpeg")]
+                Arc::new(crate::Jpeg),
                 Arc::new(Raw),
             ],
             encoder,

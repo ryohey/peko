@@ -76,7 +76,7 @@ and tied to its entity model, so they stay in apps for now.
 `peko` enables PNG support by default. Enable the `http` feature to use
 `UrlLoader` over `ureq`. GPUI support is in the separate `peko-gpui` crate.
 
-More formats come as features (`jpeg`, `webp`, `image`). An integration
+JPEG is available via the `jpeg` feature. An integration
 with a UI framework is a crate rather than a feature, so gpui's versions
 never move peko's. `peko` itself knows nothing of gpui: loaders run on
 threads of their own, tests run without a window, and command-line tools
@@ -149,6 +149,36 @@ renderer drawing at the tile's size) uses it instead of making a large one
 to throw away.
 
 ## Use
+
+### Load an image from a URL
+
+Enable the `http` feature and register `UrlLoader` once. PNG decoding is
+enabled by default. Enable `jpeg` for JPEG URLs.
+
+```rust,no_run
+use peko::{Pipeline, UrlLoader};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pipeline = Pipeline::builder().build();
+    pipeline.register(UrlLoader::default());
+    let image = pipeline.request("https://example.com/photo.png").wait()?;
+    println!("{} × {}", image.width(), image.height());
+    Ok(())
+}
+```
+
+Run the [complete example](crates/peko/examples/load_url.rs) with an image URL.
+
+```sh
+cargo run -p peko --features http,jpeg --example load_url -- "$IMAGE_URL"
+```
+
+In GPUI, initialize with this pipeline and pass the URL to
+`peko_gpui::img(url).id("photo")`. The pipeline shares the download for
+the same request and keeps the decoded image in memory. If you configure `FileDisk`, it also
+keeps the original bytes. Use a versioned URL when an image changes.
+
+### Load a local file
 
 Load a local PNG with the default memory cache and an optional disk cache.
 
@@ -485,7 +515,7 @@ What is left is mostly what the mobile loaders already have:
   a source do better.
 - **Memory pressure**: release memory caches when the system asks.
 - **Placeholders**: blurhash or thumbhash shown while the image loads.
-- **More formats** as features: `jpeg`, `webp`, `image`.
+- **More formats** as features: `webp`, `image`.
 
 ## Development
 
