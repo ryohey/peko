@@ -1,0 +1,45 @@
+# In GPUI
+
+## Set up
+
+```rust,ignore
+peko_gpui::init(cx, pipeline);
+```
+
+`init` keeps up to 128 MiB of drawn images. Use `init_with_limit` to
+change that.
+
+## Render an image
+
+```rust,ignore
+use gpui::*;
+use peko_gpui::img; // Shadows gpui::img
+
+img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
+img("https://example.com/a.png").id("avatar")
+peko_gpui::image(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
+```
+
+`img` returns GPUI's own `Img`. Sizing, `object_fit`, rounding,
+`with_loading`, and `with_fallback` work as they do with `gpui::img`.
+peko only decides where the pixels come from.
+
+A frame reads memory only. On a miss, the load starts once per key, and
+every view that drew the image is notified when it's ready. Views hold no
+entity, handle, or subscription.
+
+## Give every image an id
+
+GPUI keeps an `Img`'s loading state in element state, which needs an id.
+Without one, `with_loading` never shows and nothing waits for the image.
+UI tests that wait until nothing is loading then finish before the image
+arrives. Make the id unique among its siblings.
+
+## Memory
+
+Decoded RGBA images stay in the pipeline's memory storage. The BGRA frames
+GPUI uploads are kept per key, up to the limit given to `init`, and are
+released from the GPU when evicted.
+
+A request type with no loader registered fails with an error naming its
+kind. GPUI's embedded assets and decoded images don't go through peko.

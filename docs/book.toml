@@ -1,0 +1,16 @@
+[book]
+title = "peko"
+authors = ["ryohey"]
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/peko/"
+git-repository-url = "https://github.com/ryohey/peko"
+edit-url-template = "https://github.com/ryohey/peko/edit/main/docs/{path}"
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/custom.css"]
+
+[output.html.playground]
+runnable = false
