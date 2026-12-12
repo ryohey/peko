@@ -100,7 +100,7 @@ impl Pipeline {
 
     /// Make `loader` the loader of its request type, replacing any before.
     /// [`FileLoader`](crate::FileLoader), [`BytesLoader`](crate::BytesLoader)
-    /// and, with the `http` feature, [`UrlLoader`](crate::UrlLoader) are
+    /// and, with the `http` feature, `UrlLoader` are
     /// registered when the pipeline is built.
     /// A request type names one set of images; a different loader serves a
     /// different type.
