@@ -10,6 +10,7 @@
 - [Requests and loaders](loaders.md)
 - [Caching](caching.md)
 - [In GPUI](gpui.md)
+- [In the browser](browser.md)
 
 # Reference
 

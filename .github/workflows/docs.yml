@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "crates/peko-demo/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -20,7 +21,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       MDBOOK_VERSION: 0.5.4
     steps:
@@ -42,6 +43,13 @@ jobs:
         run: cargo doc --locked --workspace --all-features --no-deps
       - name: Add API documentation to the site
         run: cp -R target/doc docs/book/api
+      - name: Install the wasm-bindgen CLI of the locked version
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+      - name: Add the browser demo to the site
+        run: crates/peko-demo/build-web.sh docs/book/demo
       - name: Upload the site
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

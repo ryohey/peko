@@ -12,6 +12,9 @@ The pipeline handles loading, resizing, caching, and retry timing.
 
 ## Try it
 
+[Open the live demo](https://ryohey.github.io/peko/demo/) to scroll through
+10,000 images drawn with `peko-gpui` in your browser.
+
 From this repository, fetch a PNG and print its dimensions.
 
 ```sh
@@ -37,11 +40,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Enable `http` to load HTTP and HTTPS URLs. PNG, JPEG, WebP, and GIF
-decode by default, and BMP and ICO with their features. Each format is a
-feature, so you can leave out the ones you don't need. If you know expo-image or Kingfisher,
+If you know expo-image or Kingfisher,
 [Coming from expo-image and Kingfisher](https://ryohey.github.io/peko/from-mobile.html)
 maps their names to the ones here.
+
+## Features
+
+Each image format is a feature, so you can leave out the ones you don't
+need.
+
+| Feature | Adds |
+| --- | --- |
+| `png`, `jpeg`, `webp`, `gif` (default) | Decoding of each format. An animated image shows its first frame |
+| `bmp`, `ico` | Decoding of BMP and ICO |
+| `http` | HTTP and HTTPS URLs with `UrlLoader`. Not in the browser |
+
+To pick formats yourself, turn the defaults off:
+
+```toml
+peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] }
+```
+
+peko also builds for the browser. See
+[In the browser](https://ryohey.github.io/peko/browser.html).
 
 ## Crates
 

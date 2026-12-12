@@ -13,6 +13,9 @@ on all live behind that value.
 
 Inspired by Kingfisher, SDWebImage, and Nuke.
 
+[Try the live demo](demo/index.html) in your browser. It scrolls through
+10,000 images drawn with `peko-gpui` on GPUI's web platform.
+
 ## Crates
 
 | Crate | Use it for |
@@ -33,7 +36,7 @@ tests use the same pipeline as the app.
 | `gif` (default) | GIF decoding | 78 KB (30 KB) |
 | `bmp` | BMP decoding | 79 KB (28 KB) |
 | `ico` | ICO decoding, such as favicons | 202 KB (88 KB) |
-| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq | |
+| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq. Not in the browser | |
 
 The four default formats add 483 KB together (182 KB gzipped) to a
 release build for the browser, measured with `opt-level = "z"` and LTO;

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>peko in the browser</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #16161a; color: #e8e8ee; }
+      #status { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui, sans-serif; }
+      #status a { color: #9ab4ff; }
+    </style>
+  </head>
+  <body>
+    <div id="status">Loading the demo…</div>
+    <script type="module">
+      import init from "./peko_demo.js";
+      const status = document.getElementById("status");
+      init().then(
+        () => status.remove(),
+        (error) => {
+          status.innerHTML = 'The demo couldn’t start in this browser. It needs WebGPU or WebGL2. <a href="../browser.html">About the demo</a>';
+          console.error(error);
+        },
+      );
+    </script>
+  </body>
+</html>
