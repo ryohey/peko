@@ -79,7 +79,8 @@ and tied to its entity model, so they stay in apps for now.
 their features; each format is a feature, so an app can leave out the
 ones it never sees. Enable the `http` feature to load
 URLs with `UrlLoader` over `ureq`; it stays off by default so an app that
-reads only files pulls in no HTTP client. GPUI support is in the separate `peko-gpui` crate.
+reads only files pulls in no HTTP client. GPUI support is in the separate `peko-gpui` crate, built on the `gpui`
+crate that Zed publishes.
 
 An integration
 with a UI framework is a crate rather than a feature, so gpui's versions

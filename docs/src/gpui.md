@@ -1,5 +1,8 @@
 # In GPUI
 
+`peko-gpui` builds on [`gpui`](https://crates.io/crates/gpui) 0.3, the crate
+Zed publishes.
+
 ## Set up
 
 ```rust,ignore
