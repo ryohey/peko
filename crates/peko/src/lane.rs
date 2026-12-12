@@ -4,7 +4,9 @@ use std::sync::{Arc, Condvar, Mutex};
 
 /// A named group of `width` threads. A load runs on its loader's lane: a
 /// renderer that owns one GPU context takes a lane of width 1 and can keep
-/// it in a `thread_local`.
+/// it in a `thread_local`. A pipeline given an executor
+/// ([`PipelineBuilder::executor`](crate::PipelineBuilder::executor)) starts
+/// no threads, and the width is left to the executor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Lane {
     name: &'static str,
@@ -37,12 +39,26 @@ pub enum Priority {
     High,
 }
 
-type Work = Box<dyn FnOnce() + Send>;
+pub(crate) type Work = Box<dyn FnOnce() + Send>;
 
-/// The work waiting on one lane and its threads.
+/// Runs work given to it once, anywhere: the host's executor.
+pub(crate) type Executor = Arc<dyn Fn(Work) + Send + Sync>;
+
+/// The work waiting on one lane, and what runs it.
 pub(crate) struct LaneQueue {
     state: Mutex<QueueState>,
     ready: Condvar,
+    runner: Runner,
+}
+
+enum Runner {
+    /// The lane's own threads.
+    Threads,
+    /// The host's executor, asked to run the most urgent work once per push.
+    Executor(Executor),
+    /// The thread that pushes, where threads cannot start (the browser
+    /// without an executor).
+    Inline,
 }
 
 #[derive(Default)]
@@ -53,12 +69,22 @@ struct QueueState {
 }
 
 impl LaneQueue {
-    /// A lane with its threads started.
-    pub(crate) fn start(lane: Lane) -> Arc<Self> {
-        let queue = Arc::new(Self {
-            state: Mutex::default(),
-            ready: Condvar::new(),
-        });
+    /// A lane run by `executor`, or by threads of its own started now.
+    pub(crate) fn start(lane: Lane, executor: Option<Executor>) -> Arc<Self> {
+        let queue = |runner| {
+            Arc::new(Self {
+                state: Mutex::default(),
+                ready: Condvar::new(),
+                runner,
+            })
+        };
+        if let Some(executor) = executor {
+            return queue(Runner::Executor(executor));
+        }
+        if !threads_start() {
+            return queue(Runner::Inline);
+        }
+        let queue = queue(Runner::Threads);
         for i in 0..lane.width.max(1) {
             let worker = queue.clone();
             std::thread::Builder::new()
@@ -69,13 +95,33 @@ impl LaneQueue {
         queue
     }
 
-    pub(crate) fn push(&self, priority: Priority, work: Work) {
+    pub(crate) fn push(self: &Arc<Self>, priority: Priority, work: Work) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.serial += 1;
         let serial = state.serial;
         state.waiting.push((priority, serial, work));
         drop(state);
-        self.ready.notify_one();
+        match &self.runner {
+            Runner::Threads => self.ready.notify_one(),
+            Runner::Executor(executor) => {
+                let queue = self.clone();
+                executor(Box::new(move || queue.run_next()));
+            }
+            Runner::Inline => self.run_next(),
+        }
+    }
+
+    /// Run the most urgent work waiting, if any, on this thread.
+    fn run_next(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return;
+        }
+        let Some(work) = next(&mut state) else {
+            return;
+        };
+        drop(state);
+        work();
     }
 
     pub(crate) fn close(&self) {
@@ -92,12 +138,22 @@ impl LaneQueue {
             if state.closed {
                 return;
             }
-            let next = (0..state.waiting.len())
-                .max_by_key(|&i| (state.waiting[i].0, state.waiting[i].1))
-                .expect("a waiting load");
-            let (_, _, work) = state.waiting.swap_remove(next);
+            let work = next(&mut state).expect("a waiting load");
             drop(state);
             work();
         }
     }
+}
+
+/// The most urgent work waiting: higher priority, then the newest.
+fn next(state: &mut QueueState) -> Option<Work> {
+    let next =
+        (0..state.waiting.len()).max_by_key(|&i| (state.waiting[i].0, state.waiting[i].1))?;
+    Some(state.waiting.swap_remove(next).2)
+}
+
+/// Whether this target starts threads: not the browser's WebAssembly
+/// without shared memory.
+fn threads_start() -> bool {
+    !cfg!(all(target_family = "wasm", not(target_feature = "atomics")))
 }

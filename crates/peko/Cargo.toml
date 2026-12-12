@@ -23,11 +23,16 @@ http = ["dep:ureq"]
 [dependencies]
 blake3 = "1"
 image = { version = "0.25", default-features = false, optional = true }
-moka = { version = "0.12", features = ["sync"] }
 png = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+moka = { version = "0.12", features = ["sync"] }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+web-time = "1"
 
 [[example]]
 name = "load_url"

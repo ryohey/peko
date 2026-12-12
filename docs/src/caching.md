@@ -58,7 +58,10 @@ as URLs. `Url` requests use it.
 ## Memory and disk storage
 
 By default the pipeline keeps 128 MiB of decoded images in memory and
-nothing on disk.
+nothing on disk. Memory is a Moka cache (`MokaMemory`), except in the
+browser, where Moka doesn't build and `LruMemory` takes its place.
+`LruMemory` is available everywhere: one lock, least recently used out
+first.
 
 ```rust,ignore
 let pipeline = Pipeline::builder()

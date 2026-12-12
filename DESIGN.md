@@ -72,7 +72,7 @@ and tied to its entity model, so they stay in apps for now.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka, blake3, serde; codecs and HTTP behind features |
+| `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka (not in the browser), blake3, serde; codecs and HTTP behind features |
 | `peko-gpui` | `img`, built on gpui's `img(ImageSource::Custom)` | peko, gpui |
 
 `peko` decodes PNG, JPEG, WebP and GIF by default, and BMP and ICO with
@@ -106,9 +106,11 @@ use the same pipeline as the app.
    for any more is skipped before it starts, and a loader can stop once
    started by checking `LoadContext::is_cancelled`.
    Lanes are threads with a width; within a lane, higher priority first,
-   then the newest.
+   then the newest. Where threads don't start (the browser), a lane runs
+   on an executor the app gives the pipeline, such as GPUI's.
 5. **Storage is swappable.** `MemoryStorage` holds decoded images (moka,
-   weighed by bytes); `DiskStorage` is a box of bytes per key (one file per
+   or `LruMemory` in the browser, weighed by bytes); `DiskStorage` is a
+   box of bytes per key (one file per
    key named by its BLAKE3 hash, the key's text in the file's header,
    written by renaming a whole temporary file, least recently used out past
    its limit). The pipeline's encoder chooses the format of stored images.

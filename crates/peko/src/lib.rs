@@ -48,7 +48,9 @@ pub use process::{Fit, Resize, Step};
 #[cfg(feature = "http")]
 pub use standard::UrlLoader;
 pub use standard::{Bytes, BytesLoader, FileLoader, FilePath, IntoRequest, Url};
-pub use storage::{DiskStorage, FileDisk, MemoryStorage, MokaMemory};
+#[cfg(not(target_family = "wasm"))]
+pub use storage::MokaMemory;
+pub use storage::{DiskStorage, FileDisk, LruMemory, MemoryStorage};
 pub use task::{Task, TaskFuture};
 
 #[cfg(test)]

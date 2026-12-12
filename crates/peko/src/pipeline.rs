@@ -1,16 +1,20 @@
 //! The pipeline, its typed handles and requests being asked.
 
-use crate::lane::LaneQueue;
+use crate::lane::{Executor, LaneQueue};
 use crate::run::Run;
 use crate::task::Job;
 use crate::{
     Alternative, CacheKey, Decoder, DiskStorage, Encoder, Error, IntoRequest, Lane, Load,
-    MemoryStorage, MokaMemory, Outcome, Priority, Raw, Request, Resize, Step, Task,
+    MemoryStorage, Outcome, Priority, Raw, Request, Resize, Step, Task,
 };
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use std::time::Instant;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+use web_time::Instant;
 
 /// Caches, codecs, lanes and the loader of each request type.
 #[derive(Clone)]
@@ -22,6 +26,7 @@ pub(crate) struct Shared {
     /// Asked first to last.
     pub(crate) decoders: Vec<Arc<dyn Decoder>>,
     pub(crate) encoder: Arc<dyn Encoder>,
+    executor: Option<Executor>,
     lanes: Mutex<HashMap<&'static str, Arc<LaneQueue>>>,
     /// Each request type's loader (an `Arc<dyn Load<R>>`).
     loaders: Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>,
@@ -63,7 +68,7 @@ impl Shared {
     fn lane(&self, lane: Lane) -> Arc<LaneQueue> {
         lock(&self.lanes)
             .entry(lane.name())
-            .or_insert_with(|| LaneQueue::start(lane))
+            .or_insert_with(|| LaneQueue::start(lane, self.executor.clone()))
             .clone()
     }
 
@@ -130,6 +135,7 @@ pub struct PipelineBuilder {
     disk: Option<Arc<dyn DiskStorage>>,
     decoders: Vec<Arc<dyn Decoder>>,
     encoder: Arc<dyn Encoder>,
+    executor: Option<Executor>,
     lanes: Vec<Lane>,
     retry_after: Duration,
 }
@@ -144,7 +150,10 @@ impl Default for PipelineBuilder {
         #[cfg(not(feature = "png"))]
         let encoder: Arc<dyn Encoder> = Arc::new(Raw);
         Self {
-            memory: Arc::new(MokaMemory::new(128 << 20)),
+            #[cfg(not(target_family = "wasm"))]
+            memory: Arc::new(crate::MokaMemory::new(128 << 20)),
+            #[cfg(target_family = "wasm")]
+            memory: Arc::new(crate::LruMemory::new(128 << 20)),
             disk: None,
             decoders: vec![
                 #[cfg(feature = "png")]
@@ -162,6 +171,7 @@ impl Default for PipelineBuilder {
                 Arc::new(Raw),
             ],
             encoder,
+            executor: None,
             lanes: Vec::new(),
             retry_after: Duration::from_secs(5),
         }
@@ -191,6 +201,23 @@ impl PipelineBuilder {
         self
     }
 
+    /// Run loads on the host's executor instead of peko's lane threads.
+    /// `run` is given each piece of work to run once, on any thread; the
+    /// work picks the most urgent load waiting on its lane when it runs.
+    ///
+    /// In the browser, where threads don't start, pass one that spawns onto
+    /// the page's event loop, such as GPUI's background executor or
+    /// `wasm_bindgen_futures::spawn_local`. Without one, loads there run on
+    /// the thread that starts them, before `start` returns. Don't call
+    /// [`Task::wait`] on the executor's only thread: await the task.
+    pub fn executor(
+        mut self,
+        run: impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static,
+    ) -> Self {
+        self.executor = Some(Arc::new(run));
+        self
+    }
+
     /// Start a lane now (others start at their first load).
     pub fn lane(mut self, lane: Lane) -> Self {
         self.lanes.push(lane);
@@ -208,6 +235,7 @@ impl PipelineBuilder {
             disk: self.disk,
             decoders: self.decoders,
             encoder: self.encoder,
+            executor: self.executor,
             lanes: Mutex::default(),
             loaders: Mutex::default(),
             flights: Mutex::default(),
@@ -376,6 +404,7 @@ impl std::fmt::Debug for PipelineBuilder {
         f.debug_struct("PipelineBuilder")
             .field("disk", &self.disk.is_some())
             .field("decoders", &self.decoders.len())
+            .field("executor", &self.executor.is_some())
             .field("lanes", &self.lanes)
             .field("retry_after", &self.retry_after)
             .finish_non_exhaustive()

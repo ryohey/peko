@@ -889,3 +889,57 @@ fn a_cancelled_download_stops_reading() {
     assert!(pipeline.request(url).cached().is_none());
     assert!(server.join().unwrap() < 10_000, "the download stopped");
 }
+
+#[test]
+fn lru_memory_keeps_the_most_recently_used_within_its_limit() {
+    let memory = LruMemory::new(3 * 64);
+    let key = |id| Pipeline::new().request(Room { id, night: false }).key();
+    let image = || Arc::new(solid(4, 4, [1, 2, 3, 4]));
+    for id in 0..3 {
+        memory.put(key(id), image());
+    }
+    assert!(memory.get(&key(0)).is_some());
+    memory.put(key(3), image());
+    assert!(
+        memory.get(&key(1)).is_none(),
+        "the least recently used goes"
+    );
+    assert!(memory.get(&key(0)).is_some());
+    memory.invalidate(Arc::new(|key: &CacheKey| {
+        key.request::<Room>().is_some_and(|room| room.id == 0)
+    }));
+    assert!(memory.get(&key(0)).is_none());
+    assert!(memory.get(&key(3)).is_some());
+}
+
+#[test]
+fn an_executor_runs_loads_when_it_chooses() {
+    type Queue = Arc<Mutex<Vec<Box<dyn FnOnce() + Send>>>>;
+    let queue: Queue = Arc::default();
+    let given = queue.clone();
+    let pipeline = Pipeline::builder()
+        .executor(move |work| given.lock().unwrap().push(work))
+        .build();
+    let painter = Painter::default();
+    let rooms = pipeline.register(painter.clone());
+    let mut tasks: Vec<_> = (1..=3)
+        .map(|id| rooms.request(Room { id, night: false }).start())
+        .collect();
+    tasks.remove(1).cancel();
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 0, "nothing runs yet");
+    let works = std::mem::take(&mut *queue.lock().unwrap());
+    assert_eq!(works.len(), 3);
+    for work in works {
+        work();
+    }
+    // The newest first; the dropped one skipped.
+    let seen: Vec<u32> = painter
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.0.id)
+        .collect();
+    assert_eq!(seen, [3, 1]);
+    assert!(tasks.iter().all(|task| task.outcome().is_some()));
+}

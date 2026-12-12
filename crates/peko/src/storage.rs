@@ -1,6 +1,7 @@
 //! Where images are kept: decoded in memory, as bytes on disk.
 
 use crate::{CacheKey, DiskKey, Image};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,24 +23,31 @@ pub trait DiskStorage: Send + Sync + 'static {
     fn put(&self, key: &DiskKey, bytes: &[u8]) -> io::Result<()>;
 }
 
-/// Memory storage in a Moka cache weighed by pixel bytes.
+/// The weight of an image in memory: its pixel bytes.
+fn weight(image: &Image) -> u64 {
+    image.rgba().len().max(64) as u64
+}
+
+/// Memory storage in a Moka cache weighed by pixel bytes: the default,
+/// except in the browser, where Moka does not build.
+#[cfg(not(target_family = "wasm"))]
 pub struct MokaMemory(moka::sync::Cache<CacheKey, Arc<Image>>);
 
+#[cfg(not(target_family = "wasm"))]
 impl MokaMemory {
     /// At most about `bytes` of pixels.
     pub fn new(bytes: u64) -> Self {
         Self(
             moka::sync::Cache::builder()
                 .max_capacity(bytes)
-                .weigher(|_, image: &Arc<Image>| {
-                    u32::try_from(image.rgba().len().max(64)).unwrap_or(u32::MAX)
-                })
+                .weigher(|_, image: &Arc<Image>| u32::try_from(weight(image)).unwrap_or(u32::MAX))
                 .support_invalidation_closures()
                 .build(),
         )
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl MemoryStorage for MokaMemory {
     fn get(&self, key: &CacheKey) -> Option<Arc<Image>> {
         self.0.get(key)
@@ -54,6 +62,81 @@ impl MemoryStorage for MokaMemory {
         self.0
             .invalidate_entries_if(move |key, _| matches(key))
             .ok();
+    }
+}
+
+/// Memory storage under one lock, weighed by pixel bytes: past the limit
+/// the least recently used images go. The default in the browser; simpler
+/// than [`MokaMemory`]-style caches and fine for one UI thread and a few
+/// loads at once.
+pub struct LruMemory(Mutex<Lru>);
+
+struct Lru {
+    /// Each image and when it was last used.
+    images: HashMap<CacheKey, (Arc<Image>, u64)>,
+    /// Keys by when they were last used.
+    order: BTreeMap<u64, CacheKey>,
+    bytes: u64,
+    limit: u64,
+    clock: u64,
+}
+
+impl LruMemory {
+    /// At most about `bytes` of pixels.
+    pub fn new(bytes: u64) -> Self {
+        Self(Mutex::new(Lru {
+            images: HashMap::new(),
+            order: BTreeMap::new(),
+            bytes: 0,
+            limit: bytes,
+            clock: 0,
+        }))
+    }
+
+    fn lru(&self) -> std::sync::MutexGuard<'_, Lru> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl MemoryStorage for LruMemory {
+    fn get(&self, key: &CacheKey) -> Option<Arc<Image>> {
+        let lru = &mut *self.lru();
+        lru.clock += 1;
+        let (image, used) = lru.images.get_mut(key)?;
+        lru.order.remove(used);
+        *used = lru.clock;
+        lru.order.insert(lru.clock, key.clone());
+        Some(image.clone())
+    }
+
+    fn put(&self, key: CacheKey, image: Arc<Image>) {
+        let lru = &mut *self.lru();
+        lru.clock += 1;
+        lru.bytes += weight(&image);
+        lru.order.insert(lru.clock, key.clone());
+        if let Some((old, used)) = lru.images.insert(key, (image, lru.clock)) {
+            lru.bytes -= weight(&old);
+            lru.order.remove(&used);
+        }
+        while lru.bytes > lru.limit {
+            let Some((_, oldest)) = lru.order.pop_first() else {
+                break;
+            };
+            if let Some((image, _)) = lru.images.remove(&oldest) {
+                lru.bytes -= weight(&image);
+            }
+        }
+    }
+
+    fn invalidate(&self, matches: Arc<dyn Fn(&CacheKey) -> bool + Send + Sync>) {
+        let lru = &mut *self.lru();
+        let gone: Vec<_> = lru.images.keys().filter(|k| matches(k)).cloned().collect();
+        for key in gone {
+            if let Some((image, used)) = lru.images.remove(&key) {
+                lru.bytes -= weight(&image);
+                lru.order.remove(&used);
+            }
+        }
     }
 }
 
@@ -188,14 +271,15 @@ impl DiskStorage for FileDisk {
             WRITES.fetch_add(1, Ordering::Relaxed)
         ));
         let written = (|| {
-            let mut file = File::create(&temp)?;
-            let text = key.as_str().as_bytes();
-            let length = u32::try_from(text.len()).map_err(io::Error::other)?;
-            file.write_all(MAGIC)?;
-            file.write_all(&length.to_le_bytes())?;
-            file.write_all(text)?;
-            file.write_all(bytes)?;
-            drop(file);
+            {
+                let mut file = File::create(&temp)?;
+                let text = key.as_str().as_bytes();
+                let length = u32::try_from(text.len()).map_err(io::Error::other)?;
+                file.write_all(MAGIC)?;
+                file.write_all(&length.to_le_bytes())?;
+                file.write_all(text)?;
+                file.write_all(bytes)?;
+            }
             let size = std::fs::metadata(&temp)?.len();
             let replaced = std::fs::metadata(&path).map_or(0, |meta| meta.len());
             std::fs::rename(&temp, &path)?;
@@ -219,6 +303,18 @@ fn stored_data<'a>(bytes: &'a [u8], key: &DiskKey) -> Option<&'a [u8]> {
     (text == key.as_str().as_bytes()).then(|| &rest[4 + length..])
 }
 
+impl std::fmt::Debug for LruMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lru = self.lru();
+        f.debug_struct("LruMemory")
+            .field("entries", &lru.images.len())
+            .field("bytes", &lru.bytes)
+            .field("limit", &lru.limit)
+            .finish()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 impl std::fmt::Debug for MokaMemory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MokaMemory")
