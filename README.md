@@ -1,5 +1,9 @@
 # peko
 
+[![crates.io](https://img.shields.io/crates/v/peko.svg)](https://crates.io/crates/peko)
+[![docs.rs](https://img.shields.io/docsrs/peko)](https://docs.rs/peko)
+[![CI](https://github.com/ryohey/peko/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryohey/peko/actions/workflows/ci.yml)
+
 Load images by URL, path, or a type from your app. peko shares in-flight
 loads and keeps decoded images in memory, with an optional disk cache.
 
