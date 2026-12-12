@@ -1,5 +1,7 @@
-# In GPUI
+# GPUI
 
+`peko_gpui::img` draws peko's images in GPUI. It returns GPUI's own
+`Img`, so the rest of the element is written as with `gpui::img`.
 `peko-gpui` builds on [`gpui`](https://crates.io/crates/gpui) 0.3, the crate
 Zed publishes.
 
@@ -43,14 +45,15 @@ entity, handle, or subscription.
 
 Each image element holds its load in its element state. GPUI drops the
 state of an element that isn't drawn in a frame: a row scrolled out of a
-`uniform_list`, a closed view, an `img` now showing another request. When
+`uniform_list`, a closed view, an `img` now showing another source. When
 no element and no other `Task` waits for a load, it's cancelled: it's
 skipped if it hasn't started, and a download stops between chunks. An
 image that scrolls back in starts its load again, and joins it if it's
 still running.
 
 To keep loading what isn't on screen, such as the next page of a feed,
-call `prefetch()`. A prefetch is never cancelled.
+call `prefetch()`. A prefetch is never cancelled. See
+[Cancellation and prefetching](cancellation.md).
 
 ## Give every image an id
 
@@ -61,9 +64,9 @@ arrives. Make the id unique among its siblings.
 
 ## Memory
 
-Decoded RGBA images stay in the pipeline's memory storage. The BGRA frames
+Decoded RGBA images stay in the pipeline's memory cache. The BGRA frames
 GPUI uploads are kept per key, up to the limit in `Config`, and are
 released from the GPU when evicted.
 
-A request type with no loader registered fails with an error naming its
+A source type with no loader registered fails with an error naming its
 kind. GPUI's embedded assets and decoded images don't go through peko.

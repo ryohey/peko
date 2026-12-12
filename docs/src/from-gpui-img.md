@@ -37,7 +37,7 @@ GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
 | Size in memory | As large as the file | The size you ask for, with `Resize` |
 | An image scrolled out of a list | Keeps loading | Its load is skipped, or its download stops |
 | Priority | None | Per image, with `Priority` |
-| Your own sources | A closure that returns pixels | A request type and a loader, cached like a URL |
+| Your own sources | A closure that returns pixels | A source type and a loader, cached like a URL |
 
 ## Where it isn't a drop-in
 
@@ -54,7 +54,7 @@ GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
   frame.
 - **Pixels you already have.** `Arc<Image>`, `Arc<RenderImage>`, and
   closures stay with `gpui::img`. For encoded bytes, peko has a `Bytes`
-  request.
+  source.
 - **HTTP.** GPUI fetches through the app's HTTP client. peko fetches with
   ureq, so the app's proxy and headers don't apply. To use your own
   client, register a `Loader<Url>`.

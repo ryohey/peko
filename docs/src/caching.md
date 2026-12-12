@@ -1,98 +1,99 @@
 # Caching
 
-## The flow
+peko keeps images in two caches. A `MemoryCache` holds decoded images and
+is read on the caller's thread, so a frame never waits on the disk. A
+`DiskCache` holds encoded images and is read and written on a lane, so the
+next launch doesn't load them again.
 
-```text
-img(request) ─▶ memory ──hit──▶ draw
-                  │ miss
-                  ▼
-        in flight for this key? ──yes──▶ join it
-                  │ no
-                  ▼
-             lane (priority, newest first)
-                  │
-        revision ─▶ disk ─▶ load ─▶ process ─▶ store
-```
+## Keys
 
-- **Memory first.** `cached()` reads memory only, on the caller's thread,
-  so a frame never touches the disk.
-- **One load per key.** A second request for a key in flight joins the
-  first.
-- **Cancelled when nobody waits.** Dropping every `Task` of a load
-  cancels it. A load that hasn't started is skipped. A download stops
-  between chunks, and your own loader can stop early by checking
-  `LoadContext::is_cancelled`. A cancelled load is neither cached nor kept
-  as a failure. What a loader has already given is still decoded and
-  cached, so a row that leaves the screen for a frame doesn't throw away a
-  download.
-- **Priority, then newest.** Within a lane, higher `Priority` goes first,
-  then the most recent request. While scrolling, the rows just shown load
-  first.
-- **Prefetch.** `ask.prefetch()` loads at low priority without waiting.
+A `CacheKey` is a source and the steps that process its image. Two
+requests with equal keys share one load and one image; a different size
+is a different key.
 
-## Processing is part of the key
+On disk, the key also takes the source's revision, so a changed file or a
+bumped recipe misses on its own. That `DiskKey` is text you can read:
+the source's kind, its value as JSON, its revision, and its steps.
 
-`Resize` is a value. The same picture at 192×128 and at 64×64 are two
-entries, each stored already resized.
+## Memory
+
+By default the pipeline keeps up to 128 MiB of decoded pixels in memory.
+
+| Memory cache | Is | Default |
+| --- | --- | --- |
+| `MokaCache::new(bytes)` | A Moka cache, weighed by pixel bytes | Everywhere but the browser |
+| `LruCache::new(bytes)` | One lock, least recently used out first | In the browser, where Moka doesn't build |
 
 ```rust,ignore
-pipeline.request(path).resize(Resize::cover(192, 128))
+let pipeline = Pipeline::builder().memory(MokaCache::new(256 << 20)).build();
 ```
 
-`Resize::contain` fits the image inside the size. `Resize::cover` fills
-it.
+Both weigh an image by its pixels: a 1000×1000 image is about 4 MB. In
+GPUI, the frames uploaded to the GPU are kept separately, up to the
+limit in `peko_gpui::Config`. See [GPUI](gpui.md).
 
-## What's kept on disk
+## Disk
 
-A loader's `disk_policy` decides.
-
-| `DiskPolicy` | Keeps |
-| --- | --- |
-| `Processed` (default) | The resized image, encoded by the pipeline's encoder |
-| `Original` | The bytes as loaded, processed again on each read |
-| `Skip` | Nothing, for requests whose alternatives store themselves |
-
-`Original` suits sources that are slow to fetch and quick to decode, such
-as URLs. `Url` requests use it.
-
-## Memory and disk storage
-
-By default the pipeline keeps 128 MiB of decoded images in memory and
-nothing on disk. Memory is a Moka cache (`MokaCache`), except in the
-browser, where Moka doesn't build and `LruCache` takes its place.
-`LruCache` is available everywhere: one lock, least recently used out
-first.
+There's no disk cache until you add one.
 
 ```rust,ignore
 let pipeline = Pipeline::builder()
-    .memory(MokaCache::new(256 << 20))
     .disk(FileCache::new(cache_dir.join("peko"), 512 << 20))
     .build();
 ```
 
-`FileCache` keeps one file per key, named by a BLAKE3 hash of the key.
-Each file starts with the key's text, so you can read what it holds.
-Files are written whole and renamed into place. Past the limit, the least
-recently used files are removed until the folder is at three quarters of
-the limit.
+`FileCache` keeps one file per key in a folder, named by a BLAKE3 hash of
+the key. Each file starts with the key's text, so you can see what it
+holds. Files are written whole under a temporary name and renamed into
+place. A read marks a file used, and past the limit the least recently
+used files are removed until the folder is at three quarters of the
+limit. A read that fails for any reason is a miss.
 
-Both are traits, so you can bring your own storage. With the `png`
-feature, stored images are PNGs with fast compression. Without it, they're
-stored raw.
+What a source keeps on disk is up to its loader's `DiskPolicy`:
+
+| `DiskPolicy` | Keeps |
+| --- | --- |
+| `Processed` (default) | The processed image, written by the pipeline's encoder |
+| `Original` | The bytes as loaded, processed again on each read. URLs use it |
+| `Skip` | Nothing |
+
+A source whose revision is unknown is kept in memory only. See
+[Revisions](loaders.md#revisions).
 
 ## Failures
 
 A failed load is kept in memory, never on disk, and retried after 5
-seconds. Until then the same request fails right away instead of loading
-again every frame. Change the delay with `PipelineBuilder::retry_after`.
+seconds. Until then the same key fails at once, so a broken image doesn't
+load again every frame. Change the delay with
+`PipelineBuilder::retry_after`.
 
 ## Invalidation
 
-Use the handle from `register` to forget images.
+Use the typed handle from `register` to forget images in memory:
 
 ```rust,ignore
 pictures.invalidate(|picture: &ArchivePicture| picture.archive == old_archive);
 ```
 
-This drops matching images and failures from memory. On disk, a changed
-revision already misses.
+This drops the matching images and failures, at every size. On disk, a
+changed revision already misses, so there's nothing to remove.
+
+## Your own caches
+
+`MemoryCache` and `DiskCache` are traits. Implement them to keep images
+somewhere else, such as a shared cache in another process.
+
+```rust,ignore
+impl DiskCache for SharedStore {
+    fn get(&self, key: &DiskKey) -> io::Result<Option<Vec<u8>>> {
+        self.client.get(key.as_str())
+    }
+
+    fn put(&self, key: &DiskKey, bytes: &[u8]) -> io::Result<()> {
+        self.client.put(key.as_str(), bytes)
+    }
+}
+```
+
+A `MemoryCache` has `get`, `put`, and `invalidate`, and is called from
+any thread, including the UI thread, so keep it quick.

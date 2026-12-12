@@ -2,7 +2,7 @@
 
 [Back to the quick start](README.md).
 
-peko is an image-loading library for Rust with typed requests, image
+peko is an image-loading library for Rust with typed sources, image
 processing, and memory and disk caches. It is inspired by Kingfisher,
 SDWebImage, and Nuke.
 
@@ -34,16 +34,23 @@ it sat in the UI layer, and that was the design's fault, not the code's.
 
 The layering it moved to:
 
-- **A request** knows what it names: a typed value, its own cache key.
-- **A loader**, bound to the request's type, knows how to make the image:
-  where its source files are, what their revision is now, which thread
-  loads it, what to try instead.
+- **A source** knows what it names: a typed value, its own cache key.
+- **A request** asks for a source's image with the steps that process it
+  and a priority; started, it is a task.
+- **A loader**, bound to the source's type, knows how to make the image:
+  where its files are, what their revision is now, which thread loads it,
+  what to try instead.
 - **The pipeline** runs the flow: memory, disk, load, process, store, one
   load per key.
-- **Storage** keeps decoded images in memory and bytes on disk.
-- **The view** only names a request and shows the state.
+- **The caches** keep decoded images in memory and encoded images on disk.
+- **The view** only names a source and shows the state.
 
-Domain code (the code that knows a format or a game) defines requests and
+Each layer's type is named for its role: `Source`, `Request`, `Task`,
+`Loader`, `Decoder`, `Processor`, `MemoryCache`, `DiskCache`, `Lane`. The
+names follow Nuke's lead, where `ImagePipeline`, `ImageRequest` and
+`ImageTask` say what they do.
+
+Domain code (the code that knows a format or a game) defines sources and
 loaders next to the data they read. The app registers the loaders once.
 Views pass values.
 
@@ -72,7 +79,7 @@ and tied to its entity model, so they stay in apps for now.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka (not in the browser), blake3, serde; codecs and HTTP behind features |
+| `peko` | sources, requests, loaders, the pipeline, processing steps, memory and disk caches, codec traits | moka (not in the browser), blake3, serde; codecs and HTTP behind features |
 | `peko-gpui` | `img`, built on gpui's `img(ImageSource::Custom)` | peko, gpui |
 
 `peko` decodes PNG, JPEG, WebP and GIF by default, and BMP and ICO with
@@ -90,26 +97,27 @@ use the same pipeline as the app.
 
 ## The five layers
 
-1. **Requests are types.** A request is a value that names an image:
+1. **Sources are types.** A source is a value that names an image:
    `Clone + Eq + Hash + Serialize + Send + Sync + 'static`, with a stable
    `KIND` naming its disk entries. Code never builds or parses key strings.
 2. **Loaders are bound by type.** `impl Loader<S> for MyLoader` gives the
-   request's revision (what its source files are now), its lane and how to
-   load it. A load returns pixels, encoded bytes, or other requests to try in
+   source's revision (what its files are now), its lane and how to
+   load it. A load returns pixels, encoded bytes, or other sources to try in
    order (`Loaded::Alternatives`), each of its own kind. The pipeline keeps
-   one loader per request type, so a request alone finds it; a request type
+   one loader per source type, so a source alone finds it; a source type
    names one set of images.
 3. **Steps are values.** `Resize::cover(w, h)` and every other `Step` is
-   `Eq + Hash + Serialize`; the chain is part of the key. A load sees the
+   `Eq + Hash + Serialize`, a `Processor` of the app's own by its id; the
+   chain is part of the key. A load sees the
    target size, so a source can decode a small mip or render at that size.
 4. **The pipeline runs the flow.** Memory, then (on a lane) revision, disk,
-   load, process, store. One load per key at a time; a request nobody waits
+   load, process, store. One load per key at a time; a load nobody waits
    for any more is skipped before it starts, and a loader can stop once
    started by checking `LoadContext::is_cancelled`.
    Lanes are threads with a width; within a lane, higher priority first,
    then the newest. Where threads don't start (the browser), a lane runs
    on an executor the app gives the pipeline, such as GPUI's.
-5. **Storage is swappable.** `MemoryCache` holds decoded images (moka,
+5. **The caches are swappable.** `MemoryCache` holds decoded images (moka,
    or `LruCache` in the browser, weighed by bytes); `DiskCache` is a
    box of bytes per key (one file per
    key named by its BLAKE3 hash, the key's text in the file's header,
@@ -118,26 +126,26 @@ use the same pipeline as the app.
    Each kind stores processed images or original bytes; `Url` stores
    original bytes.
 
-### Why requests are types
+### Why sources are types
 
-A key string is a second, untyped copy of the request. It drifts from the
+A key string is a second, untyped copy of the source. It drifts from the
 value it names, collides when two features build the same string, and
-makes invalidation a matter of string prefixes. A typed request is the
+makes invalidation a matter of string prefixes. A typed source is the
 key itself: the compiler checks its fields, `Hash + Eq` keys memory and
 in-flight loads, and its `Serialize` form (with `KIND`) keys the disk.
 Invalidation takes a predicate over the type
 (`images.invalidate(|r: &Room| r.install == old)`).
 
-`KIND` names a request type's entries on disk. Keep it when the Rust type
+`KIND` names a source type's entries on disk. Keep it when the Rust type
 is renamed; change it (`"room/2"`) to make every image of the kind again,
 for example when the way it is drawn changes. Serialization must be
 deterministic (no hash maps), because it is part of the disk key.
 
 ### Why loaders are bound by type
 
-The pipeline keeps one loader per request type. A request alone finds its
-loader, so the view never holds a handle, a loader or a closure. A request
-type names one set of images: two ways of making an image are two request
+The pipeline keeps one loader per source type. A source alone finds its
+loader, so the view never holds a handle, a loader or a closure. A source
+type names one set of images: two ways of making an image are two source
 types, which keeps a key from meaning different pixels depending on who
 asked.
 
@@ -183,7 +191,7 @@ cargo run -p peko --features http --example load_url -- "$IMAGE_URL"
 
 In GPUI, initialize with this pipeline and pass the URL to
 `peko_gpui::img(url).id("photo")`. The pipeline shares the download for
-the same request and keeps the decoded image in memory. If you configure `FileCache`, it also
+the same URL and keeps the decoded image in memory. If you configure `FileCache`, it also
 keeps the original bytes. Use a versioned URL when an image changes.
 
 ### Load a local file
@@ -216,14 +224,14 @@ peko_gpui::img(Path::new("photo.png")).id("photo").size(px(64.))
 ```
 
 `peko_gpui::img` returns gpui's own `Img`, so fit, rounding, loading and
-fallback views stay gpui's. It takes requests (`IntoSource`), not gpui's
-embedded assets or decoded images, which need no cache. A request type with
+fallback views stay gpui's. It takes sources (`IntoSource`), not gpui's
+embedded assets or decoded images, which need no cache. A source type with
 no loader registered fails with an error naming its kind.
 
-`register` also returns the handle `Images<R>`, for loaders that name
-alternatives (`images.alternative(request)`) and for invalidation.
+`register` also returns the handle `Images<S>`, for loaders that name
+alternatives (`images.alternative(source)`) and for invalidation.
 
-### A request and its loader
+### A source and its loader
 
 A picture stored inside an archive, read through a shared reader:
 
@@ -248,13 +256,13 @@ pub struct ArchivePictures {
 }
 
 impl Loader<ArchivePicture> for ArchivePictures {
-    fn revision(&self, request: &ArchivePicture) -> Revision {
-        Revision::file(&request.archive)
+    fn revision(&self, picture: &ArchivePicture) -> Revision {
+        Revision::file(&picture.archive)
     }
 
-    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, BoxError> {
-        let archive = self.archives.open(&request.archive)?; // opened once, shared
-        let texture = archive.texture(&request.name)?;
+    fn load(&self, picture: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        let archive = self.archives.open(&picture.archive)?; // opened once, shared
+        let texture = archive.texture(&picture.name)?;
         Ok(Loaded::Image(texture.decode_near(cx.target)?))
     }
 }
@@ -273,7 +281,7 @@ let pictures = pipeline.register(ArchivePictures { archives });
 ### Alternatives
 
 A thumbnail that prefers a picture the source already has and renders
-one otherwise is a request of its own whose load names the others:
+one otherwise is a source of its own whose load names the others:
 
 ```rust,ignore
 #[derive(Clone, PartialEq, Eq, Hash, Serialize)]
@@ -296,12 +304,12 @@ impl Loader<RoomThumbnail> for Thumbnails {
         DiskPolicy::Skip
     }
 
-    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
+    fn load(&self, thumbnail: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
         let mut alternatives = Vec::new();
-        if let Some(picture) = picture_of(&request.room) {
+        if let Some(picture) = picture_of(&thumbnail.room) {
             alternatives.push(self.pictures.alternative(picture));
         }
-        alternatives.push(self.renders.alternative(RoomRender { room: request.room.clone() }));
+        alternatives.push(self.renders.alternative(RoomRender { room: thumbnail.room.clone() }));
         Ok(Loaded::Alternatives(alternatives))
     }
 }
@@ -323,12 +331,12 @@ impl Loader<RoomRender> for Renders {
         RENDER
     }
 
-    fn revision(&self, request: &RoomRender) -> Revision {
-        Revision::version(RECIPE).and(Revision::file(&request.scene_file))
+    fn revision(&self, render: &RoomRender) -> Revision {
+        Revision::version(RECIPE).and(Revision::file(&render.scene_file))
     }
 
-    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, BoxError> {
-        VIEWPORT.with(|viewport| viewport.render(&request.room, cx.target))
+    fn load(&self, render: &RoomRender, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        VIEWPORT.with(|viewport| viewport.render(&render.room, cx.target))
     }
 }
 
@@ -342,7 +350,7 @@ its context in a `thread_local` because its loads always run on the same
 thread. `RECIPE` is a version bumped when the way rooms are drawn changes,
 which moves every render's disk key.
 
-## Writing requests and loaders
+## Writing sources and loaders
 
 - **Revision: what the sources are now.** It is part of the disk key, so
   a changed source misses on disk and is made again. `Revision::file`
@@ -357,27 +365,27 @@ which moves every render's disk key.
   resized image, encoded by the pipeline's encoder. `Original` keeps the
   bytes as loaded and processes them again on each read, for sources that
   are dear to fetch and cheap to decode, such as URLs. `Skip` keeps
-  nothing, for requests whose alternatives store themselves.
+  nothing, for sources whose alternatives store themselves.
 - **Lanes: where it runs.** `Lane::IO` (four threads) reads and decodes.
   Work that must stay on one thread, or that should not crowd out reading,
   gets a lane of its own. Lanes start at their first load, or at build
   with `PipelineBuilder::lane`.
-- **Share heavy resources below the requests.** Requests are fine-grained,
+- **Share heavy resources below the sources.** Sources are fine-grained,
   one per picture; what they read underneath should be shared. Pictures
   stored in one large archive were first loaded by opening the archive
   for each picture. Sharing the opened archive in a cache and having each
   load cut out only its texture took 39 pictures from 51–57 ms to 12–13 ms
-  in total (0.7–0.9 ms each). The request stays small; the cost is paid
+  in total (0.7–0.9 ms each). The source stays small; the cost is paid
   once underneath.
 - **Images drawn every frame do not belong here.** A live portrait that
-  changes each frame gains nothing from a cache keyed by request.
-- **One request type, one set of images.** Two ways to make an image are
+  changes each frame gains nothing from a cache keyed by source.
+- **One source type, one set of images.** Two ways to make an image are
   two types, each with its own `KIND`.
 
 ## The flow
 
 ```text
-img(request) ─▶ memory ──hit──▶ draw
+img(source)  ─▶ memory ──hit──▶ draw
                   │ miss
                   ▼
         in flight for this key? ──yes──▶ join it
@@ -405,7 +413,7 @@ img(request) ─▶ memory ──hit──▶ draw
 - **Priority, then the newest.** Within a lane, higher `Priority` first,
   then the most recent request. While scrolling, the rows just shown load
   before the ones already scrolled past.
-- **Prefetch.** `ask.prefetch()` starts the load at low priority and
+- **Prefetch.** `request.prefetch()` starts the load at low priority and
   detaches it, so it is cached without anyone waiting.
 
 `Task` is the wait for one image: `wait()` blocks, `on_done(f)` calls back
@@ -416,15 +424,15 @@ finish unwatched, and it is a future (`IntoFuture`) in any async runtime.
 
 A failed load is kept in memory with a retry time, never on disk; its error
 keeps the kind and the source's message. A revision is part of the disk key,
-so a changed source file misses. A request whose revision cannot be told is
+so a changed source file misses. A source whose revision cannot be told is
 kept in memory only.
 
 The retry time is 5 s by default (`PipelineBuilder::retry_after`). Until then the
-same request fails at once from memory instead of loading again in every
+same key fails at once from memory instead of loading again in every
 frame. `images.invalidate(|r| ..)` forgets the images in memory and the
-failures of the requests that match.
+failures of the sources that match.
 
-## Disk storage
+## Disk cache
 
 `FileCache` keeps one file per key in a folder:
 
@@ -438,7 +446,7 @@ failures of the requests that match.
   the least recently used go, down to three quarters of the limit so the
   next writes do not trim again.
 
-The disk key is the kind, the request's JSON, the revision and the
+The disk key is the kind, the source's JSON, the revision and the
 processing (or `original`), one per line. It is readable in the file's
 header, which makes the cache easy to inspect.
 
@@ -447,7 +455,7 @@ available. With the `png` feature, stored images are PNGs with fast
 compression; the decoders are asked in order (`PipelineBuilder::decoder` adds one
 in front).
 
-## Standard requests
+## Standard sources
 
 `Url` (loaded by `UrlLoader` with feature `http`, or by a loader over the
 app's own HTTP client; its bytes are kept on disk), `FilePath` (revision:
@@ -488,7 +496,7 @@ peko_gpui::img_with(room, |request| request.resize(Resize::cover(192, 128))).id(
 - **Drawn images have their own budget.** The BGRA frames gpui uploads
   are kept per key, least recently drawn out past 128 MiB by default
   (`Config::drawn_image_limit`), and dropped from the GPU when evicted. Decoded RGBA
-  images stay in the pipeline's memory storage.
+  images stay in the pipeline's memory cache.
 - **Why the id matters.** Without an id, gpui cannot keep the loading
   state, so a `with_loading` view never shows and nothing waits for the
   image. UI test tools that wait until "nothing is loading" then return
@@ -498,9 +506,11 @@ peko_gpui::img_with(room, |request| request.resize(Resize::cover(192, 128))).id(
 
 | Kingfisher / SDWebImage / Nuke | peko |
 |---|---|
-| `Source`, `ImageRequest`, a URL | a typed `Source`; strings and paths through `IntoSource` |
+| `Source`, a URL | a typed `Source`; strings and paths through `IntoSource` |
+| `ImageRequest` | `Request`: the source, its steps, a priority |
+| `ImageTask`, `DownloadTask` | `Task`, cancelled when dropped |
 | custom data providers | `impl Loader<S>`, bound by type |
-| processors (`DownsamplingImageProcessor`, `ImageProcessing`) | `Step` values in the key; `LoadContext::target` for the source |
+| processors (`DownsamplingImageProcessor`, `ImageProcessing`) | `Resize` and `Processor` steps in the key; `LoadContext::target` for the source |
 | memory cache + disk cache | `MemoryCache` (moka) + `DiskCache` (`FileCache`) |
 | original vs processed on disk | `DiskPolicy::Original` / `DiskPolicy::Processed` |
 | a placeholder image, alternative sources | `Loaded::Alternatives`; gpui's `with_loading` / `with_fallback` |

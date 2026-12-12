@@ -9,13 +9,13 @@ peko-gpui = "0.1"
 ```
 
 `http` lets peko load URLs. PNG, JPEG, WebP, and GIF decode by default;
-see [Features](introduction.md#features) to add BMP and ICO or to leave
-formats out.
+see [Image formats](formats.md) to add BMP and ICO or to leave formats
+out.
 
 ## Show an image in GPUI
 
 Call `init` once with a pipeline when the app starts, then render images
-by request.
+by URL, path, or a source of your own.
 
 ```rust,ignore
 use gpui::*;
@@ -26,7 +26,7 @@ peko_gpui::init(cx, peko::Pipeline::new());
 img("https://example.com/avatar.png").id("avatar").size(px(48.))
 ```
 
-Give every image an `.id(..)`. See [In GPUI](gpui.md) for why. To ask for
+Give every image an `.id(..)`. See [GPUI](gpui.md) for why. To ask for
 a size, use `img_with`:
 
 ```rust,ignore
@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A string becomes a `Url` request and a path becomes a `FilePath`.
+A string becomes a `Url` source and a path becomes a `FilePath`.
 
 ### Resize and cache on disk
 
@@ -86,4 +86,5 @@ Kingfisher, see [Coming from expo-image](from-expo-image.md) or
 [Coming from Kingfisher](from-kingfisher.md).
 
 To load images from your own data, such as an archive or a renderer,
-write a [request and a loader](loaders.md).
+write a [source and a loader](loaders.md). To see how the parts fit,
+read [Pipeline](pipeline.md) and [Requests and tasks](requests.md).

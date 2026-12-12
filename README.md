@@ -45,8 +45,8 @@ peko_gpui::img_with(url, |request| request.resize(Resize::cover(96, 96))).id(("a
 ```
 
 To show images of your app's own, such as a picture inside an archive,
-give them a request type and a loader. See
-[Requests and loaders](https://ryohey.github.io/peko/loaders.html).
+give them a source type and a loader. See
+[Sources and loaders](https://ryohey.github.io/peko/loaders.html).
 
 ## Features
 
@@ -67,6 +67,9 @@ peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] 
 
 ## Guides
 
+- [Pipeline](https://ryohey.github.io/peko/pipeline.html), [Requests and tasks](https://ryohey.github.io/peko/requests.html)
+- [Image processing](https://ryohey.github.io/peko/processing.html), including processors of your own
+- [Image formats](https://ryohey.github.io/peko/formats.html), [Caching](https://ryohey.github.io/peko/caching.html)
 - [Coming from gpui-kit's img](https://ryohey.github.io/peko/from-gpui-img.html)
 - [Coming from expo-image](https://ryohey.github.io/peko/from-expo-image.html)
 - [Coming from Kingfisher](https://ryohey.github.io/peko/from-kingfisher.html)
@@ -78,7 +81,7 @@ peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] 
 | Crate | Use it for |
 | --- | --- |
 | [`peko-gpui`](https://github.com/ryohey/peko/tree/main/crates/peko-gpui) | GPUI's `Img`, backed by a peko pipeline |
-| [`peko`](https://github.com/ryohey/peko/tree/main/crates/peko) | Typed image requests, loaders, resizing, and memory and disk caches |
+| [`peko`](https://github.com/ryohey/peko/tree/main/crates/peko) | Sources, loaders, processing, and memory and disk caches |
 
 `peko` doesn't depend on GPUI, so tests and background jobs can use the
 same pipeline. For typed data queries, see

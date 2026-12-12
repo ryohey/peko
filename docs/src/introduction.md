@@ -16,41 +16,41 @@ Inspired by Kingfisher, SDWebImage, and Nuke.
 [Try the live demo](demo/index.html) in your browser. It scrolls through
 10,000 images drawn with `peko-gpui` on GPUI's web platform.
 
+## How it fits together
+
+A **source** names an image: a URL, a file path, or a value of your own
+type. A **request** asks the **pipeline** for that image, with the
+**steps** that process it and a **priority**. Started, a request is a
+**task**, which ends with the image or an error.
+
+The pipeline finds the **loader** of the source's type and runs it on a
+**lane**. A **decoder** turns the bytes it gives into pixels, the steps
+process them, and the result is kept in the **memory cache** and, if you
+add one, the **disk cache**. When nobody waits for a load any more, it
+stops.
+
+```text
+Source ─▶ Request ─▶ Task ─▶ Outcome
+            │
+            ▼
+         Pipeline: memory cache ─▶ lane ─▶ disk cache ─▶ Loader ─▶ Decoder ─▶ Steps
+```
+
+Each of these is a type with the same name: `Source`, `Request`, `Task`,
+`Outcome`, `Pipeline`, `Loader`, `Lane`, `Decoder`, `Step`, `MemoryCache`,
+and `DiskCache`. The pages that follow take them one at a time.
+
 ## Crates
 
 | Crate | Use it for |
 | --- | --- |
-| `peko` | Typed image requests, loaders, resizing, and memory and disk caches |
+| `peko` | Sources, loaders, processing, and memory and disk caches |
 | `peko-gpui` | A GPUI `Img` backed by the same pipeline |
 
 `peko` doesn't depend on GPUI. Command-line tools, background jobs, and
 tests use the same pipeline as the app.
 
-## Features
-
-| Feature | Adds | Size in wasm, alone |
-| --- | --- | --- |
-| `png` (default) | PNG decoding, and PNG for stored images | 131 KB (62 KB gzipped) |
-| `jpeg` (default) | JPEG decoding | 205 KB (67 KB) |
-| `webp` (default) | WebP decoding, lossy and lossless | 194 KB (72 KB) |
-| `gif` (default) | GIF decoding | 78 KB (30 KB) |
-| `bmp` | BMP decoding | 79 KB (28 KB) |
-| `ico` | ICO decoding, such as favicons | 202 KB (88 KB) |
-| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq. Not in the browser | |
-
-The four default formats add 483 KB together (182 KB gzipped) to a
-release build for the browser, measured with `opt-level = "z"` and LTO;
-formats share code, so the sizes overlap. To pick formats yourself, turn
-the defaults off and list the ones you want:
-
-```toml
-peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] }
-```
-
-`peko-gpui` decodes whatever its `peko` dependency enables. An animated
-GIF, WebP, or PNG shows its first frame. AVIF isn't offered: the `image`
-crate decodes it only through the native dav1d library. To read it
-anyway, or any other format, add your own `Decoder` with
-`PipelineBuilder::decoder`.
+Image formats are cargo features, so an app builds only the decoders it
+uses. See [Image formats](formats.md).
 
 For other data, see [cx-query](https://github.com/ryohey/cx-query).

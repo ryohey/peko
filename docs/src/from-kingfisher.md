@@ -12,6 +12,7 @@ and cache it in memory and on disk. peko-gpui does the same for GPUI's
 | `.placeholder { .. }` | `.with_loading(..)` (GPUI's own) |
 | `.onFailure { .. }`, a failure image | `.with_fallback(..)` (GPUI's own) |
 | `DownsamplingImageProcessor(size:)` | `img_with(url, \|request\| request.resize(Resize::cover(w, h)))` |
+| `ImageProcessor` | `impl Processor`, added with `request.process(..)` |
 | `.downloadPriority(..)` | `img_with(url, \|request\| request.priority(Priority::High))` |
 | `ImageCache.default` | the pipeline's `MemoryCache` and `DiskCache` |
 | `diskStorage.config.sizeLimit` | `FileCache::new(dir, bytes)` |
@@ -19,13 +20,13 @@ and cache it in memory and on disk. peko-gpui does the same for GPUI's
 | `ImagePrefetcher(urls:).start()` | `pipeline.request(url).prefetch()` for each URL |
 | `DownloadTask.cancel()`, `.cancelOnDisappear(true)` | nothing to call; see below |
 | `KingfisherManager.shared.retrieveImage(with:)` | `pipeline.request(url).start()`, then await the `Task` |
-| `ImageDataProvider` | a request type and `impl Loader<S>` |
+| `ImageDataProvider` | a source type and `impl Loader<S>` |
 
 ## What's different
 
-- **A request is a type.** Kingfisher keys images by URL or a provider's
-  `cacheKey`. In peko, a request type of your own, such as a picture
-  inside an archive, is the key. See [Requests and loaders](loaders.md).
+- **A source is a type.** Kingfisher keys images by URL or a provider's
+  `cacheKey`. In peko, a source type of your own, such as a picture
+  inside an archive, is the key. See [Sources and loaders](loaders.md).
 - **Cancelling is automatic.** An image that is no longer drawn, because
   it scrolled out of a list or its view closed, lets go of its load. With
   no one else waiting, the load is skipped or the download stops. It's

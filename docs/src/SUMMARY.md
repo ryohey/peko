@@ -2,17 +2,34 @@
 
 [Introduction](introduction.md)
 
+# Essentials
+
 - [Getting started](getting-started.md)
-- [Coming from gpui-kit's img](from-gpui-img.md)
-- [Coming from expo-image](from-expo-image.md)
-- [Coming from Kingfisher](from-kingfisher.md)
+- [Pipeline](pipeline.md)
+- [Requests and tasks](requests.md)
 
-# Guide
+# Customization
 
-- [Requests and loaders](loaders.md)
+- [Sources and loaders](loaders.md)
+- [Image processing](processing.md)
+- [Image formats](formats.md)
+
+# Performance
+
 - [Caching](caching.md)
-- [In GPUI](gpui.md)
+- [Lanes and priority](lanes.md)
+- [Cancellation and prefetching](cancellation.md)
+
+# Integrations
+
+- [GPUI](gpui.md)
 - [In the browser](browser.md)
+
+# Coming from
+
+- [gpui-kit's img](from-gpui-img.md)
+- [expo-image](from-expo-image.md)
+- [Kingfisher](from-kingfisher.md)
 
 # Reference
 
