@@ -3,7 +3,9 @@
 [Introduction](introduction.md)
 
 - [Getting started](getting-started.md)
-- [Coming from expo-image and Kingfisher](from-mobile.md)
+- [Coming from gpui-kit's img](from-gpui-img.md)
+- [Coming from expo-image](from-expo-image.md)
+- [Coming from Kingfisher](from-kingfisher.md)
 
 # Guide
 

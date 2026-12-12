@@ -4,45 +4,49 @@
 [![docs.rs](https://img.shields.io/docsrs/peko)](https://docs.rs/peko)
 [![CI](https://github.com/ryohey/peko/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ryohey/peko/actions/workflows/ci.yml)
 
-Load images by URL, path, or a type from your app. peko shares in-flight
-loads and keeps decoded images in memory, with an optional disk cache.
+Images for GPUI apps, by URL, path, or a type from your app. peko shares
+in-flight loads and keeps decoded images in memory, with an optional disk
+cache. An image scrolled out of view stops its load.
 
-Inspired by Kingfisher, SDWebImage, and Nuke. The view names the image.
-The pipeline handles loading, resizing, caching, and retry timing.
-
-## Try it
+Inspired by Kingfisher, SDWebImage, and Nuke.
 
 [Open the live demo](https://ryohey.github.io/peko/demo/) to scroll through
-10,000 images drawn with `peko-gpui` in your browser.
+10,000 images in your browser.
 
-From this repository, fetch a PNG and print its dimensions.
+## Use it in GPUI
 
-```sh
-cargo run --locked -p peko --features http --example load_url -- https://httpbin.org/image/png
+```toml
+[dependencies]
+peko = { version = "0.1", features = ["http"] }
+peko-gpui = "0.1"
 ```
 
-To use the pipeline in Rust, pass it a request. File paths and bytes load
-without setup, and URLs too with the `http` feature. The same pipeline
-also works in command-line tools and background tasks.
+Call `init` once when the app starts, then use peko's `img` in place of
+GPUI's.
 
-```rust,no_run
-use peko::{Pipeline, Resize};
-use std::path::Path;
+```rust,ignore
+use gpui::*;
+use peko_gpui::img; // in place of gpui's img
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pipeline = Pipeline::new();
-    let image = pipeline
-        .request(Path::new("photo.png"))
-        .resize(Resize::contain(192, 128))
-        .wait()?;
-    println!("{} × {}", image.width(), image.height());
-    Ok(())
-}
+peko_gpui::init(cx, peko::Pipeline::new());
+
+img("https://example.com/cover.png")
+    .id("cover")
+    .size(px(96.))
+    .object_fit(ObjectFit::Cover)
 ```
 
-If you know expo-image or Kingfisher,
-[Coming from expo-image and Kingfisher](https://ryohey.github.io/peko/from-mobile.html)
-maps their names to the ones here.
+`img` returns GPUI's own `Img`, so sizing, fit, `with_loading`, and
+`with_fallback` work as with `gpui::img`. Give each image an `.id(..)`.
+To ask for a size or a priority, use `img_with`:
+
+```rust,ignore
+peko_gpui::img_with(url, |ask| ask.resize(Resize::cover(96, 96))).id(("avatar", i))
+```
+
+To show images of your app's own, such as a picture inside an archive,
+give them a request type and a loader. See
+[Requests and loaders](https://ryohey.github.io/peko/loaders.html).
 
 ## Features
 
@@ -61,21 +65,23 @@ To pick formats yourself, turn the defaults off:
 peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] }
 ```
 
-peko also builds for the browser. See
-[In the browser](https://ryohey.github.io/peko/browser.html).
+## Guides
+
+- [Coming from gpui-kit's img](https://ryohey.github.io/peko/from-gpui-img.html)
+- [Coming from expo-image](https://ryohey.github.io/peko/from-expo-image.html)
+- [Coming from Kingfisher](https://ryohey.github.io/peko/from-kingfisher.html)
+- [In the browser](https://ryohey.github.io/peko/browser.html)
+- [Design notes](https://github.com/ryohey/peko/blob/main/DESIGN.md)
 
 ## Crates
 
 | Crate | Use it for |
 | --- | --- |
+| [`peko-gpui`](https://github.com/ryohey/peko/tree/main/crates/peko-gpui) | GPUI's `Img`, backed by a peko pipeline |
 | [`peko`](https://github.com/ryohey/peko/tree/main/crates/peko) | Typed image requests, loaders, resizing, and memory and disk caches |
-| [`peko-gpui`](https://github.com/ryohey/peko/tree/main/crates/peko-gpui) | A GPUI `Img` backed by the same pipeline |
 
-In GPUI, call `peko_gpui::init(cx, pipeline)` once. With the `http`
-feature, a view can render `peko_gpui::img(url).id("cover")`.
-
-See [the design notes](https://github.com/ryohey/peko/blob/main/DESIGN.md) for custom loaders, disk storage, and
-why peko grew out of a thumbnail grid. For typed data queries, see
+`peko` doesn't depend on GPUI, so tests and background jobs can use the
+same pipeline. For typed data queries, see
 [cx-query](https://github.com/ryohey/cx-query).
 
 ## Development

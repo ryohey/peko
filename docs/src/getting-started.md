@@ -1,23 +1,42 @@
 # Getting started
 
-## Try it
-
-From the repository, fetch a PNG and print its size.
-
-```sh
-cargo run --locked -p peko --features http --example load_url -- https://httpbin.org/image/png
-```
-
 ## Install
 
 ```toml
 [dependencies]
 peko = { version = "0.1", features = ["http"] }
+peko-gpui = "0.1"
 ```
 
-## Load an image
+`http` lets peko load URLs. PNG, JPEG, WebP, and GIF decode by default;
+see [Features](introduction.md#features) to add BMP and ICO or to leave
+formats out.
 
-Make a pipeline and ask for an image. URLs (with `http`), file paths,
+## Show an image in GPUI
+
+Call `init` once with a pipeline when the app starts, then render images
+by request.
+
+```rust,ignore
+use gpui::*;
+use peko_gpui::img; // in place of gpui's img
+
+peko_gpui::init(cx, peko::Pipeline::new());
+
+img("https://example.com/avatar.png").id("avatar").size(px(48.))
+```
+
+Give every image an `.id(..)`. See [In GPUI](gpui.md) for why. To ask for
+a size, use `img_with`:
+
+```rust,ignore
+peko_gpui::img_with(url, |ask| ask.resize(Resize::cover(96, 96))).id(("avatar", i))
+```
+
+## Without GPUI
+
+The pipeline works on its own too, in tests or background jobs. Make a
+pipeline and ask for an image. URLs (with `http`), file paths,
 and bytes load without any setup.
 
 ```rust,no_run
@@ -31,12 +50,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A string becomes a `Url` request and a path becomes a `FilePath`. PNG,
-JPEG, WebP, and GIF decode by default; see
-[Features](introduction.md#features) to add BMP and ICO or to leave
-formats out.
+A string becomes a `Url` request and a path becomes a `FilePath`.
 
-## Resize and cache on disk
+### Resize and cache on disk
 
 ```rust,no_run
 use peko::{FileDisk, Pipeline, Resize};
@@ -62,26 +78,12 @@ small image from disk instead of shrinking the large one again.
 `wait()` blocks the thread. To wait without blocking, call `start()` to
 get a `Task`, then await it or pass a callback to `on_done`.
 
-## Use it in GPUI
-
-```toml
-peko-gpui = "0.1"
-```
-
-Call `init` once with the pipeline, then render images by request.
-
-```rust,ignore
-peko_gpui::init(cx, pipeline);
-
-peko_gpui::img("https://example.com/avatar.png").id("avatar").size(px(48.))
-```
-
-Give every image an `.id(..)`. See [In GPUI](gpui.md) for why.
-
 ## Next
 
-If you know expo-image or Kingfisher, see
-[Coming from expo-image and Kingfisher](from-mobile.md).
+If you use GPUI's `img` today, see
+[Coming from gpui-kit's img](from-gpui-img.md). If you know expo-image or
+Kingfisher, see [Coming from expo-image](from-expo-image.md) or
+[Coming from Kingfisher](from-kingfisher.md).
 
 To load images from your own data, such as an archive or a renderer,
 write a [request and a loader](loaders.md).
