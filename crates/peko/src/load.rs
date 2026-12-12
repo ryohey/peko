@@ -41,6 +41,7 @@ pub trait Load<R: Request>: Send + Sync + 'static {
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// What a load gives.
+#[non_exhaustive]
 pub enum Loaded {
     Image(Image),
     /// Encoded bytes, decoded by the pipeline's decoders.
@@ -50,15 +51,17 @@ pub enum Loaded {
 }
 
 /// What a load knows of the image wanted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LoadContext {
-    /// The size the first processor makes, if any: a source can decode a
+    /// The size the first step makes, if any: a source can decode a
     /// small mip or render at about this size.
     pub target: Option<(u32, u32)>,
 }
 
 /// What is kept on disk for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DiskPolicy {
     /// The processed image, encoded by the pipeline's encoder.
     Processed,
@@ -127,3 +130,19 @@ impl Revision {
 /// Another request a load falls back on, made by
 /// [`crate::Images::alternative`].
 pub struct Alternative(pub(crate) Box<dyn FnOnce(&[Step], Priority) -> Task + Send>);
+
+impl std::fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Loaded::Image(image) => f.debug_tuple("Image").field(image).finish(),
+            Loaded::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            Loaded::Alternatives(list) => write!(f, "Alternatives({})", list.len()),
+        }
+    }
+}
+
+impl std::fmt::Debug for Alternative {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Alternative")
+    }
+}

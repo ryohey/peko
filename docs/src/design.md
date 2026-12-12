@@ -38,6 +38,10 @@ they read. The app registers loaders once. Views pass values.
   pixels depending on who asked.
 - **Processing is part of the key.** A thumbnail grid reads small images
   from disk instead of shrinking large ones every launch.
+- **The closed sets can grow.** `Step`, `Fit`, `Loaded`, `DiskPolicy`,
+  `Resize` and `LoadContext` are `#[non_exhaustive]`, so a new step, fit
+  or field arrives in a minor release. Make a `Resize` with `new`,
+  `contain` or `cover`.
 - **GPUI support is a separate crate.** GPUI's versions never move peko's,
   and loaders and tests run without a window.
 

@@ -72,7 +72,7 @@ and tied to its entity model, so they stay in apps for now.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `peko` | requests, loaders, the pipeline, processors, memory and disk storage, codec traits | moka, blake3, serde; codecs and HTTP behind features |
+| `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka, blake3, serde; codecs and HTTP behind features |
 | `peko-gpui` | `img`, built on gpui's `img(ImageSource::Custom)` | peko, gpui |
 
 `peko` enables PNG support by default. Enable the `http` feature to use
@@ -95,7 +95,7 @@ use the same pipeline as the app.
    order (`Loaded::Alternatives`), each of its own kind. The pipeline keeps
    one loader per request type, so a request alone finds it; a request type
    names one set of images.
-3. **Processors are values.** `Resize { width, height, fit, upscale }` is
+3. **Steps are values.** `Resize::cover(w, h)` and every other `Step` is
    `Eq + Hash + Serialize`; the chain is part of the key. A load sees the
    target size, so a source can decode a small mip or render at that size.
 4. **The pipeline runs the flow.** Memory, then (on a lane) revision, disk,

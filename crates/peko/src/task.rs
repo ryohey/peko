@@ -57,6 +57,7 @@ impl Job {
 
 /// A wait for one image. Dropping every task of a load that has not
 /// started skips it; a started load finishes and is cached.
+#[must_use = "dropping every task of a load that has not started skips it"]
 pub struct Task {
     job: Arc<Job>,
 }
@@ -131,6 +132,8 @@ impl IntoFuture for Task {
     }
 }
 
+/// A [`Task`] awaited.
+#[must_use = "futures do nothing unless polled"]
 pub struct TaskFuture {
     task: Task,
     waker: Arc<Mutex<Option<Waker>>>,
@@ -155,5 +158,20 @@ impl Future for TaskFuture {
             });
         }
         Poll::Pending
+    }
+}
+
+impl std::fmt::Debug for Task {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let done = self.job.state().outcome.is_some();
+        f.debug_struct("Task").field("done", &done).finish()
+    }
+}
+
+impl std::fmt::Debug for TaskFuture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskFuture")
+            .field("task", &self.task)
+            .finish_non_exhaustive()
     }
 }

@@ -84,6 +84,11 @@ impl Drop for Shared {
 }
 
 impl Pipeline {
+    /// A pipeline with [`PipelineBuilder`]'s defaults.
+    pub fn new() -> Self {
+        Self::builder().build()
+    }
+
     pub fn builder() -> PipelineBuilder {
         PipelineBuilder::default()
     }
@@ -116,6 +121,7 @@ impl Pipeline {
 }
 
 /// How a pipeline is made.
+#[must_use]
 pub struct PipelineBuilder {
     memory: Arc<dyn MemoryStorage>,
     disk: Option<Arc<dyn DiskStorage>>,
@@ -243,6 +249,7 @@ impl<R: Request> Images<R> {
 }
 
 /// A request being asked: its processing and priority, then how to wait.
+#[must_use = "an ask loads nothing until it is started"]
 pub struct Ask<R: Request> {
     shared: Arc<Shared>,
     loader: Option<Arc<dyn Load<R>>>,
@@ -327,5 +334,50 @@ impl<R: Request> Ask<R> {
     /// Load at low priority to have it cached.
     pub fn prefetch(self) {
         self.priority(Priority::Low).start().detach();
+    }
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for Pipeline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pipeline")
+            .field("disk", &self.0.disk.is_some())
+            .field("decoders", &self.0.decoders.len())
+            .field("loaders", &lock(&self.0.loaders).len())
+            .field("in_flight", &lock(&self.0.flights).len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for PipelineBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PipelineBuilder")
+            .field("disk", &self.disk.is_some())
+            .field("decoders", &self.decoders.len())
+            .field("lanes", &self.lanes)
+            .field("retry_after", &self.retry_after)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Request> std::fmt::Debug for Images<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Images")
+            .field("kind", &R::KIND)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Request> std::fmt::Debug for Ask<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ask")
+            .field("key", &self.key())
+            .field("priority", &self.priority)
+            .finish_non_exhaustive()
     }
 }

@@ -5,7 +5,8 @@
 //! * A loader is bound to a request type ([`Load`]); registering it on a
 //!   [`Pipeline`] gives the typed handle [`Images`], the only way to ask for
 //!   that kind.
-//! * Processors are values ([`Resize`]) and part of the cache key.
+//! * Processing steps are values ([`Step`], [`Resize`]) and part of the
+//!   cache key.
 //! * The pipeline looks in memory, then (on a lane thread) on disk, then
 //!   loads, processes and stores; one load per key at a time.
 //! * Storage is swappable: [`MemoryStorage`] holds decoded images,

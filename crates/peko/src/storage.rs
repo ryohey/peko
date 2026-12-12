@@ -218,3 +218,21 @@ fn stored_data<'a>(bytes: &'a [u8], key: &DiskKey) -> Option<&'a [u8]> {
     let text = rest.get(4..4 + length)?;
     (text == key.as_str().as_bytes()).then(|| &rest[4 + length..])
 }
+
+impl std::fmt::Debug for MokaMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MokaMemory")
+            .field("entries", &self.0.entry_count())
+            .field("bytes", &self.0.weighted_size())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for FileDisk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileDisk")
+            .field("dir", &self.dir)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}

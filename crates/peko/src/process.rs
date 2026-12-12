@@ -5,6 +5,7 @@ use serde::Serialize;
 
 /// One step of processing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[non_exhaustive]
 pub enum Step {
     Resize(Resize),
 }
@@ -26,6 +27,7 @@ impl Step {
 
 /// How an image meets the size of a [`Resize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[non_exhaustive]
 pub enum Fit {
     /// Whole, within the size (one side may be shorter).
     Contain,
@@ -35,7 +37,9 @@ pub enum Fit {
 
 /// Scale to a size in pixels, by averaging the source pixels each target
 /// pixel covers (alpha-weighted, so clear pixels do not darken edges).
+/// Made by [`Resize::new`], [`Resize::contain`] or [`Resize::cover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[non_exhaustive]
 pub struct Resize {
     pub width: u32,
     pub height: u32,
@@ -45,25 +49,29 @@ pub struct Resize {
 }
 
 impl Resize {
-    pub fn contain(width: u32, height: u32) -> Self {
+    /// To `width` x `height` by `fit`; a smaller image keeps its size.
+    pub const fn new(width: u32, height: u32, fit: Fit) -> Self {
         Self {
             width,
             height,
-            fit: Fit::Contain,
+            fit,
             upscale: false,
         }
     }
 
-    pub fn cover(width: u32, height: u32) -> Self {
-        Self {
-            width,
-            height,
-            fit: Fit::Cover,
-            upscale: false,
-        }
+    /// Whole, within `width` x `height`.
+    pub const fn contain(width: u32, height: u32) -> Self {
+        Self::new(width, height, Fit::Contain)
     }
 
-    pub fn upscale(mut self, upscale: bool) -> Self {
+    /// Covering `width` x `height`, the overflow cut off evenly.
+    pub const fn cover(width: u32, height: u32) -> Self {
+        Self::new(width, height, Fit::Cover)
+    }
+
+    /// Whether a smaller image grows to the size.
+    #[must_use]
+    pub const fn upscale(mut self, upscale: bool) -> Self {
         self.upscale = upscale;
         self
     }
