@@ -6,8 +6,16 @@
 peko_gpui::init(cx, pipeline);
 ```
 
-`init` keeps up to 128 MiB of drawn images. Use `init_with_limit` to
-change that.
+`init` keeps up to 128 MiB of drawn images. To change that, pass a
+`Config`:
+
+```rust,ignore
+let config = peko_gpui::Config::new().drawn_image_limit(64 << 20);
+peko_gpui::init_with_config(cx, pipeline, config);
+```
+
+`peko_gpui::pipeline(cx)` gives the pipeline back, to register a loader or
+prefetch from anywhere with the app.
 
 ## Render an image
 
@@ -38,7 +46,7 @@ arrives. Make the id unique among its siblings.
 ## Memory
 
 Decoded RGBA images stay in the pipeline's memory storage. The BGRA frames
-GPUI uploads are kept per key, up to the limit given to `init`, and are
+GPUI uploads are kept per key, up to the limit in `Config`, and are
 released from the GPU when evicted.
 
 A request type with no loader registered fails with an error naming its

@@ -35,18 +35,54 @@ struct Peko {
 
 impl Global for Peko {}
 
-/// Make `pipeline` the one `img` asks, keeping up to 128 MiB of drawn images.
-pub fn init(cx: &mut App, pipeline: Pipeline) {
-    init_with_limit(cx, pipeline, 128 << 20);
+/// How the images gpui draws are kept.
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct Config {
+    drawn_image_limit: u64,
 }
 
-/// [`init`] keeping up to `bytes` of drawn images.
-pub fn init_with_limit(cx: &mut App, pipeline: Pipeline, bytes: u64) {
+impl Default for Config {
+    /// Up to 128 MiB of drawn images.
+    fn default() -> Self {
+        Self {
+            drawn_image_limit: 128 << 20,
+        }
+    }
+}
+
+impl Config {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keep up to `bytes` of drawn images; past it the least recently
+    /// drawn are released from the GPU.
+    pub fn drawn_image_limit(mut self, bytes: u64) -> Self {
+        self.drawn_image_limit = bytes;
+        self
+    }
+}
+
+/// Make `pipeline` the one `img` asks, with [`Config`]'s defaults.
+pub fn init(cx: &mut App, pipeline: Pipeline) {
+    init_with_config(cx, pipeline, Config::default());
+}
+
+/// [`init`] with `config`, e.g.
+/// `init_with_config(cx, pipeline, Config::new().drawn_image_limit(64 << 20))`.
+pub fn init_with_config(cx: &mut App, pipeline: Pipeline, config: Config) {
     cx.set_global(Peko {
         pipeline,
-        shown: Shown::new(bytes),
+        shown: Shown::new(config.drawn_image_limit),
         waiting: HashMap::new(),
     });
+}
+
+/// The pipeline given to [`init`], to register loaders or prefetch from
+/// anywhere with the app; None before `init`.
+pub fn pipeline(cx: &App) -> Option<Pipeline> {
+    cx.try_global::<Peko>().map(|peko| peko.pipeline.clone())
 }
 
 /// The image of `request` as gpui's `Img`.

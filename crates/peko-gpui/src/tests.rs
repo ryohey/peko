@@ -45,7 +45,11 @@ fn a_drawn_request_loads_once_and_redraws_its_view() {
     let swatches = Swatches::default();
     let pipeline = Pipeline::builder().build();
     pipeline.register(swatches.clone());
-    app.update(|cx| init(cx, pipeline));
+    app.update(|cx| {
+        assert!(super::pipeline(cx).is_none());
+        init_with_config(cx, pipeline, Config::new().drawn_image_limit(1 << 20));
+        assert!(super::pipeline(cx).is_some());
+    });
     let (_, cx) = app.add_window_view(|_, _| Board);
     for _ in 0..200 {
         cx.run_until_parked();

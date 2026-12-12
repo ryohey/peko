@@ -478,7 +478,7 @@ peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile",
   load lands.
 - **Drawn images have their own budget.** The BGRA frames gpui uploads
   are kept per key, least recently drawn out past 128 MiB by default
-  (`init_with_limit`), and dropped from the GPU when evicted. Decoded RGBA
+  (`Config::drawn_image_limit`), and dropped from the GPU when evicted. Decoded RGBA
   images stay in the pipeline's memory storage.
 - **Why the id matters.** Without an id, gpui cannot keep the loading
   state, so a `with_loading` view never shows and nothing waits for the
