@@ -28,9 +28,17 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 /// How long each image takes, standing in for the network.
 const LATENCY: Duration = Duration::from_millis(120);
-const COLUMNS: usize = 5;
-const ROWS: usize = 2000;
+/// How many images the grid holds.
+const IMAGES: usize = 10_000;
+/// The most columns, on a wide screen.
+const MAX_COLUMNS: usize = 5;
+/// The fewest columns, on a phone.
+const MIN_COLUMNS: usize = 2;
+/// A tile's side where the screen has room for it.
 const TILE: f32 = 150.;
+const GAP: f32 = 8.;
+/// The space left and right of the grid.
+const MARGIN: f32 = 8.;
 
 /// The sample images and the format each is in.
 const SAMPLES: [(&str, &[u8]); 8] = [
@@ -118,7 +126,7 @@ impl Grid {
 }
 
 impl Render for Grid {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let started = self.stats.started.load(Ordering::Relaxed);
         let run = self.stats.run.load(Ordering::Relaxed);
         let loaded = self.stats.loaded.load(Ordering::Relaxed);
@@ -149,46 +157,65 @@ impl Render for Grid {
                             .text_color(rgb(0xa0a0ac))
                             .child(SharedString::from(format!(
                                 "{} images, each taking {} ms. Scroll fast: images scrolled past are skipped, and the ones on screen load first.",
-                                COLUMNS * ROWS,
+                                IMAGES,
                                 LATENCY.as_millis()
                             ))),
                     )
                     .child(div().text_sm().child(SharedString::from(line))),
             )
-            .child(
-                uniform_list(
-                    "tiles",
-                    ROWS,
-                    cx.processor(|_, range: std::ops::Range<usize>, _, _| {
-                        range.map(row).collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1(),
-            )
+            .child(grid(window.viewport_size().width.into()))
     }
 }
 
-fn row(row: usize) -> impl IntoElement {
-    div()
-        .flex()
-        .justify_center()
-        .gap_2()
-        .py_1()
-        .children((0..COLUMNS).map(move |column| tile(row * COLUMNS + column)))
+/// The grid's columns and tile side for a window `width` wide: as many
+/// full-size columns as fit, and on a phone, two that shrink to fit.
+fn layout(width: f32) -> (usize, f32) {
+    let room = (width - 2. * MARGIN).max(0.);
+    let columns = (((room + GAP) / (TILE + GAP)) as usize).clamp(MIN_COLUMNS, MAX_COLUMNS);
+    let side = ((room - GAP * (columns - 1) as f32) / columns as f32).min(TILE);
+    (columns, side.max(1.))
 }
 
-fn tile(index: usize) -> impl IntoElement {
+fn grid(width: f32) -> impl IntoElement {
+    let (columns, side) = layout(width);
+    let mut list = uniform_list(
+        "tiles",
+        IMAGES.div_ceil(columns),
+        move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
+            range
+                .map(|row| {
+                    div()
+                        .flex()
+                        .justify_center()
+                        .gap(px(GAP))
+                        .py(px(GAP / 2.))
+                        .children(
+                            (row * columns..((row + 1) * columns).min(IMAGES))
+                                .map(|index| tile(index, side)),
+                        )
+                })
+                .collect::<Vec<_>>()
+        },
+    )
+    .flex_1();
+    // A sideways swipe shouldn't scroll a list that only scrolls up and
+    // down; GPUI otherwise turns it into a vertical scroll.
+    list.style().restrict_scroll_to_axis = Some(true);
+    list
+}
+
+fn tile(index: usize, side: f32) -> impl IntoElement {
     let (format, _) = SAMPLES[index % SAMPLES.len()];
-    let side = (TILE * 2.) as u32;
+    let pixels = (TILE * 2.) as u32;
     div()
         .relative()
-        .size(px(TILE))
+        .size(px(side))
         .rounded_md()
         .overflow_hidden()
         .bg(rgb(0x24242c))
         .child(
             peko_gpui::img_with(Tile { index }, move |request| {
-                request.resize(Resize::cover(side, side))
+                request.resize(Resize::cover(pixels, pixels))
             })
             .id(index)
             .size_full()
