@@ -84,8 +84,8 @@ impl Drop for Shared {
 }
 
 impl Pipeline {
-    pub fn builder() -> Builder {
-        Builder::default()
+    pub fn builder() -> PipelineBuilder {
+        PipelineBuilder::default()
     }
 
     /// Make `loader` the loader of its request type, replacing any before.
@@ -116,7 +116,7 @@ impl Pipeline {
 }
 
 /// How a pipeline is made.
-pub struct Builder {
+pub struct PipelineBuilder {
     memory: Arc<dyn MemoryStorage>,
     disk: Option<Arc<dyn DiskStorage>>,
     decoders: Vec<Arc<dyn Decoder>>,
@@ -125,7 +125,7 @@ pub struct Builder {
     retry_after: Duration,
 }
 
-impl Default for Builder {
+impl Default for PipelineBuilder {
     /// 128 MiB of memory, no disk, PNG (with the `png` feature) and raw
     /// pixels, a failure retried after 5 s.
     fn default() -> Self {
@@ -150,7 +150,7 @@ impl Default for Builder {
     }
 }
 
-impl Builder {
+impl PipelineBuilder {
     pub fn memory(mut self, memory: impl MemoryStorage) -> Self {
         self.memory = Arc::new(memory);
         self

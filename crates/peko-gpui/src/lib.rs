@@ -51,12 +51,12 @@ pub fn init_with_limit(cx: &mut App, pipeline: Pipeline, bytes: u64) {
 
 /// The image of `request` as gpui's `Img`.
 pub fn img(request: impl IntoRequest) -> Img {
-    image(request, |ask| ask)
+    img_with(request, |ask| ask)
 }
 
-/// [`img`] with the request's processing chosen, e.g.
-/// `image(room, |ask| ask.resize(Resize::cover(192, 128)))`.
-pub fn image<I: IntoRequest>(
+/// [`img`] with the request's processing and priority chosen, e.g.
+/// `img_with(room, |ask| ask.resize(Resize::cover(192, 128)))`.
+pub fn img_with<I: IntoRequest>(
     request: I,
     configure: impl Fn(Ask<I::Request>) -> Ask<I::Request> + 'static,
 ) -> Img {

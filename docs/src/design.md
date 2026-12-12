@@ -49,7 +49,7 @@ they read. The app registers loaders once. Views pass values.
 | Custom data providers | `impl Load<R>`, bound by type |
 | Processors | `Step` values in the key, and `LoadContext::target` |
 | Memory cache and disk cache | `MemoryStorage` and `DiskStorage` |
-| Original or processed on disk | `Store::Original` and `Store::Processed` |
+| Original or processed on disk | `DiskPolicy::Original` and `DiskPolicy::Processed` |
 | Alternative sources | `Loaded::Alternatives`, and GPUI's `with_fallback` |
 | Download priority, prefetching | `Priority`, lanes, `prefetch` |
 | Task coalescing | One load per key |

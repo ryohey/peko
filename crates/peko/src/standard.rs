@@ -1,7 +1,7 @@
 //! Requests most apps need: files, bytes in hand and (with the `http`
 //! feature) URLs.
 
-use crate::{Load, LoadContext, LoadError, Loaded, Request, Revision};
+use crate::{BoxError, Load, LoadContext, Loaded, Request, Revision};
 use serde::{Serialize, Serializer};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ impl Load<FilePath> for FileLoader {
         Revision::file(&request.0)
     }
 
-    fn load(&self, request: &FilePath, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &FilePath, _: &LoadContext) -> Result<Loaded, BoxError> {
         Ok(Loaded::Bytes(std::fs::read(&request.0)?))
     }
 }
@@ -69,7 +69,7 @@ impl Load<Bytes> for BytesLoader {
         Revision::fixed()
     }
 
-    fn load(&self, request: &Bytes, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &Bytes, _: &LoadContext) -> Result<Loaded, BoxError> {
         Ok(Loaded::Bytes(request.data.to_vec()))
     }
 }
@@ -158,11 +158,11 @@ impl Load<Url> for UrlLoader {
         Revision::fixed()
     }
 
-    fn store(&self, _: &Url) -> crate::Store {
-        crate::Store::Original
+    fn disk_policy(&self, _: &Url) -> crate::DiskPolicy {
+        crate::DiskPolicy::Original
     }
 
-    fn load(&self, request: &Url, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &Url, _: &LoadContext) -> Result<Loaded, BoxError> {
         let mut response = self.0.get(&request.0).call()?;
         if !response.status().is_success() {
             return Err(format!("HTTP status {}", response.status()).into());

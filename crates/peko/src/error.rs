@@ -2,7 +2,7 @@ use crate::Image;
 use std::sync::Arc;
 
 /// Why an image could not be had: the request's kind and what went wrong.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Error {
     kind: &'static str,
     message: String,
@@ -17,10 +17,11 @@ impl Error {
     }
 
     /// The [`crate::Request::KIND`] of the request that failed.
-    pub fn kind(&self) -> &'static str {
+    pub fn request_kind(&self) -> &'static str {
         self.kind
     }
 
+    /// What went wrong, as the loader, decoder or pipeline said it.
     pub fn message(&self) -> &str {
         &self.message
     }

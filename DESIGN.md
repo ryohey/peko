@@ -223,7 +223,7 @@ alternatives (`images.alternative(request)`) and for invalidation.
 A picture stored inside an archive, read through a shared reader:
 
 ```rust,ignore
-use peko::{Lane, Load, LoadContext, LoadError, Loaded, Request, Revision};
+use peko::{BoxError, Lane, Load, LoadContext, Loaded, Request, Revision};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -247,7 +247,7 @@ impl Load<ArchivePicture> for ArchivePictures {
         Revision::file(&request.archive)
     }
 
-    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, BoxError> {
         let archive = self.archives.open(&request.archive)?; // opened once, shared
         let texture = archive.texture(&request.name)?;
         Ok(Loaded::Image(texture.decode_near(cx.target)?))
@@ -287,11 +287,11 @@ pub struct Thumbnails {
 
 impl Load<RoomThumbnail> for Thumbnails {
     /// The picture or render it comes to is kept on disk as itself.
-    fn store(&self, _: &RoomThumbnail) -> Store {
-        Store::Nothing
+    fn disk_policy(&self, _: &RoomThumbnail) -> DiskPolicy {
+        DiskPolicy::Skip
     }
 
-    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
         let mut alternatives = Vec::new();
         if let Some(picture) = picture_of(&request.room) {
             alternatives.push(self.pictures.alternative(picture));
@@ -322,7 +322,7 @@ impl Load<RoomRender> for Renders {
         Revision::version(RECIPE).and(Revision::file(&request.scene_file))
     }
 
-    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, BoxError> {
         VIEWPORT.with(|viewport| viewport.render(&request.room, cx.target))
     }
 }
@@ -348,15 +348,15 @@ which moves every render's disk key.
   from disk.
 - **The revision runs on the lane**, not on the caller's thread, so a
   `stat` never blocks a frame.
-- **Store: what is kept on disk.** `Processed` (the default) keeps the
+- **Disk policy: what is kept on disk.** `Processed` (the default) keeps the
   resized image, encoded by the pipeline's encoder. `Original` keeps the
   bytes as loaded and processes them again on each read, for sources that
-  are dear to fetch and cheap to decode, such as URLs. `Nothing` keeps
+  are dear to fetch and cheap to decode, such as URLs. `Skip` keeps
   nothing, for requests whose alternatives store themselves.
 - **Lanes: where it runs.** `Lane::IO` (four threads) reads and decodes.
   Work that must stay on one thread, or that should not crowd out reading,
   gets a lane of its own. Lanes start at their first load, or at build
-  with `Builder::lane`.
+  with `PipelineBuilder::lane`.
 - **Share heavy resources below the requests.** Requests are fine-grained,
   one per picture; what they read underneath should be shared. Pictures
   stored in one large archive were first loaded by opening the archive
@@ -410,7 +410,7 @@ keeps the kind and the source's message. A revision is part of the disk key,
 so a changed source file misses. A request whose revision cannot be told is
 kept in memory only.
 
-The retry time is 5 s by default (`Builder::retry_after`). Until then the
+The retry time is 5 s by default (`PipelineBuilder::retry_after`). Until then the
 same request fails at once from memory instead of loading again in every
 frame. `images.invalidate(|r| ..)` forgets the images in memory and the
 failures of the requests that match.
@@ -435,7 +435,7 @@ header, which makes the cache easy to inspect.
 
 `PEKO_RAW` is the uncompressed format (`Raw`): fast and large, always
 available. With the `png` feature, stored images are PNGs with fast
-compression; the decoders are asked in order (`Builder::decoder` adds one
+compression; the decoders are asked in order (`PipelineBuilder::decoder` adds one
 in front).
 
 ## Standard requests
@@ -467,7 +467,7 @@ peko_gpui::init(cx, pipeline);
 
 img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
 img("https://example.com/a.png").id("avatar")
-peko_gpui::image(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
+peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
 ```
 
 - **gpui's own `Img`.** Sizing, `object_fit`, rounding, `with_loading`
@@ -493,7 +493,7 @@ peko_gpui::image(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i)
 | custom data providers | `impl Load<R>`, bound by type |
 | processors (`DownsamplingImageProcessor`, `ImageProcessing`) | `Step` values in the key; `LoadContext::target` for the source |
 | memory cache + disk cache | `MemoryStorage` (moka) + `DiskStorage` (`FileDisk`) |
-| original vs processed on disk | `Store::Original` / `Store::Processed` |
+| original vs processed on disk | `DiskPolicy::Original` / `DiskPolicy::Processed` |
 | a placeholder image, alternative sources | `Loaded::Alternatives`; gpui's `with_loading` / `with_fallback` |
 | download priority, prefetchers | `Priority`, lanes, `prefetch` |
 | task coalescing | one load per key, skipped before start, finished after |

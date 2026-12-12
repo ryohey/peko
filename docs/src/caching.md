@@ -41,13 +41,13 @@ it.
 
 ## What's kept on disk
 
-A loader's `store` decides.
+A loader's `disk_policy` decides.
 
-| Store | Keeps |
+| `DiskPolicy` | Keeps |
 | --- | --- |
 | `Processed` (default) | The resized image, encoded by the pipeline's encoder |
 | `Original` | The bytes as loaded, processed again on each read |
-| `Nothing` | Nothing, for requests whose alternatives store themselves |
+| `Skip` | Nothing, for requests whose alternatives store themselves |
 
 `Original` suits sources that are slow to fetch and quick to decode, such
 as URLs. `Url` requests use it.
@@ -78,7 +78,7 @@ stored raw.
 
 A failed load is kept in memory, never on disk, and retried after 5
 seconds. Until then the same request fails right away instead of loading
-again every frame. Change the delay with `Builder::retry_after`.
+again every frame. Change the delay with `PipelineBuilder::retry_after`.
 
 ## Invalidation
 

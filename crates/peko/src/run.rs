@@ -4,8 +4,8 @@ use crate::pipeline::Shared;
 use crate::process::apply;
 use crate::task::Job;
 use crate::{
-    Alternative, CacheKey, DiskKey, Error, Image, Load, LoadContext, Loaded, Outcome, Priority,
-    Request, Step, Store,
+    Alternative, CacheKey, DiskKey, DiskPolicy, Error, Image, Load, LoadContext, Loaded, Outcome,
+    Priority, Request, Step,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -57,14 +57,14 @@ impl<R: Request> Run<R> {
 
     fn produce(&self) -> Result<Produced, String> {
         let revision = self.loader.revision(&self.request);
-        let store = match self.shared.disk {
-            Some(_) => self.loader.store(&self.request),
-            None => Store::Nothing,
+        let policy = match self.shared.disk {
+            Some(_) => self.loader.disk_policy(&self.request),
+            None => DiskPolicy::Skip,
         };
-        let processed = (store == Store::Processed)
+        let processed = (policy == DiskPolicy::Processed)
             .then(|| self.key.disk(&revision, true))
             .flatten();
-        let original = (store == Store::Original)
+        let original = (policy == DiskPolicy::Original)
             .then(|| self.key.disk(&revision, false))
             .flatten();
         if let Some(image) = processed.as_ref().and_then(|key| self.shared.read(key)) {
@@ -159,7 +159,7 @@ impl Finish {
                 true => "no alternatives".to_owned(),
                 false => errors.join("; "),
             };
-            let error = Error::new(self.key.kind(), message);
+            let error = Error::new(self.key.request_kind(), message);
             return self.complete(Err(Arc::new(error)));
         };
         let task = (alternative.0)(&steps, priority);

@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, TestAppContext, div, px};
-use peko::{Load, LoadContext, LoadError, Loaded, Request, Resize};
+use peko::{BoxError, Load, LoadContext, Loaded, Request, Resize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ impl Request for Swatch {
 struct Swatches(Arc<AtomicUsize>);
 
 impl Load<Swatch> for Swatches {
-    fn load(&self, swatch: &Swatch, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, swatch: &Swatch, _: &LoadContext) -> Result<Loaded, BoxError> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let pixels = (0..16 * 8).flat_map(|_| [swatch.0, 0, 0, 255]).collect();
         Ok(Loaded::Image(Image::new(16, 8, pixels).unwrap()))
@@ -28,7 +28,7 @@ impl Render for Board {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .child(img(Swatch(1)).size(px(16.)))
-            .child(image(Swatch(2), |ask| ask.resize(Resize::contain(4, 4))).size(px(16.)))
+            .child(img_with(Swatch(2), |ask| ask.resize(Resize::contain(4, 4))).size(px(16.)))
             // The same image twice loads once.
             .child(img(Swatch(1)).size(px(8.)))
     }

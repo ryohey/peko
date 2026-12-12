@@ -33,7 +33,7 @@ A loader is bound to a request type. It says where the source is, what
 its revision is now, and how to load it.
 
 ```rust,ignore
-use peko::{Load, LoadContext, LoadError, Loaded, Revision};
+use peko::{BoxError, Load, LoadContext, Loaded, Revision};
 
 pub struct ArchivePictures {
     archives: SharedArchives,
@@ -44,7 +44,7 @@ impl Load<ArchivePicture> for ArchivePictures {
         Revision::file(&request.archive)
     }
 
-    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &ArchivePicture, cx: &LoadContext) -> Result<Loaded, BoxError> {
         let archive = self.archives.open(&request.archive)?;
         let texture = archive.texture(&request.name)?;
         Ok(Loaded::Image(texture.decode_near(cx.target)?))
@@ -94,11 +94,11 @@ otherwise, is a request of its own whose load names the others.
 
 ```rust,ignore
 impl Load<RoomThumbnail> for Thumbnails {
-    fn store(&self, _: &RoomThumbnail) -> Store {
-        Store::Nothing
+    fn disk_policy(&self, _: &RoomThumbnail) -> DiskPolicy {
+        DiskPolicy::Skip
     }
 
-    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &RoomThumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
         let mut alternatives = Vec::new();
         if let Some(picture) = picture_of(&request.room) {
             alternatives.push(self.pictures.alternative(picture));
@@ -131,7 +131,7 @@ impl Load<RoomRender> for Renders {
         Revision::version(RECIPE).and(Revision::file(&request.scene_file))
     }
 
-    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &RoomRender, cx: &LoadContext) -> Result<Loaded, BoxError> {
         VIEWPORT.with(|viewport| viewport.render(&request.room, cx.target))
     }
 }

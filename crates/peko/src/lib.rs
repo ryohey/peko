@@ -33,8 +33,8 @@ pub use error::{Error, Outcome};
 pub use image::Image;
 pub use key::{CacheKey, DiskKey};
 pub use lane::{Lane, Priority};
-pub use load::{Alternative, Load, LoadContext, LoadError, Loaded, Request, Revision, Store};
-pub use pipeline::{Ask, Builder, Images, Pipeline};
+pub use load::{Alternative, BoxError, DiskPolicy, Load, LoadContext, Loaded, Request, Revision};
+pub use pipeline::{Ask, Images, Pipeline, PipelineBuilder};
 pub use process::{Fit, Resize, Step};
 #[cfg(feature = "http")]
 pub use standard::UrlLoader;

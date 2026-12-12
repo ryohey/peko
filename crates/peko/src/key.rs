@@ -47,7 +47,8 @@ impl CacheKey {
         }
     }
 
-    pub fn kind(&self) -> &'static str {
+    /// The [`crate::Request::KIND`] of the request.
+    pub fn request_kind(&self) -> &'static str {
         self.kind
     }
 
@@ -62,7 +63,7 @@ impl CacheKey {
 
     /// The key on disk, with the sources' revision; None when it is unknown.
     pub(crate) fn disk(&self, revision: &Revision, processed: bool) -> Option<DiskKey> {
-        let revision = revision.text()?;
+        let revision = revision.as_str()?;
         let steps = if processed {
             serde_json::to_string(&*self.steps).unwrap_or_default()
         } else {
@@ -107,7 +108,7 @@ impl DiskKey {
         Self(text.into())
     }
 
-    pub fn text(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }

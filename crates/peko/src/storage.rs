@@ -88,7 +88,7 @@ impl FileDisk {
     }
 
     fn path(&self, key: &DiskKey) -> PathBuf {
-        let hash = blake3::hash(key.text().as_bytes()).to_hex();
+        let hash = blake3::hash(key.as_str().as_bytes()).to_hex();
         self.dir.join(format!("{}.peko", &hash[..32]))
     }
 
@@ -189,7 +189,7 @@ impl DiskStorage for FileDisk {
         ));
         let written = (|| {
             let mut file = File::create(&temp)?;
-            let text = key.text().as_bytes();
+            let text = key.as_str().as_bytes();
             let length = u32::try_from(text.len()).map_err(io::Error::other)?;
             file.write_all(MAGIC)?;
             file.write_all(&length.to_le_bytes())?;
@@ -216,5 +216,5 @@ fn stored_data<'a>(bytes: &'a [u8], key: &DiskKey) -> Option<&'a [u8]> {
     let rest = bytes.strip_prefix(MAGIC)?;
     let length = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
     let text = rest.get(4..4 + length)?;
-    (text == key.text().as_bytes()).then(|| &rest[4 + length..])
+    (text == key.as_str().as_bytes()).then(|| &rest[4 + length..])
 }

@@ -17,7 +17,7 @@ use peko_gpui::img; // Shadows gpui::img
 
 img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
 img("https://example.com/a.png").id("avatar")
-peko_gpui::image(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
+peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
 ```
 
 `img` returns GPUI's own `Img`. Sizing, `object_fit`, rounding,

@@ -57,7 +57,7 @@ impl Load<Room> for Painter {
             .map_or_else(Revision::unknown, Revision::version)
     }
 
-    fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
         self.entered.fetch_add(1, Ordering::SeqCst);
         if let Some(gate) = &self.gate {
             gate.wait();
@@ -98,7 +98,7 @@ fn a_request_alone_finds_its_registered_loader() {
         night: false,
     };
     let error = pipeline.request(room.clone()).wait().unwrap_err();
-    assert_eq!(error.kind(), "test/room");
+    assert_eq!(error.request_kind(), "test/room");
     let painter = Painter::default();
     pipeline.register::<Room>(painter.clone());
     assert!(pipeline.request(room.clone()).wait().is_ok());
@@ -110,7 +110,7 @@ fn a_request_alone_finds_its_registered_loader() {
         Some(&Url("https://example.com/a.png".into()))
     );
     let file = pipeline.request(Path::new("a.png"));
-    assert_eq!(file.key().kind(), "peko/file");
+    assert_eq!(file.key().request_kind(), "peko/file");
 }
 
 /// Run a future on this thread, parked between wakes.
@@ -206,7 +206,7 @@ fn a_task_dropped_before_its_load_starts_skips_it() {
         fn lane(&self, _: &Room) -> Lane {
             Lane::new("one", 1)
         }
-        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
             self.0.load(room, cx)
         }
     }
@@ -261,7 +261,7 @@ fn a_failure_is_answered_from_memory_then_retried() {
         night: false,
     };
     let error = rooms.request(room.clone()).wait().unwrap_err();
-    assert_eq!(error.kind(), "test/room");
+    assert_eq!(error.request_kind(), "test/room");
     assert_eq!(error.message(), "no paint");
     assert!(rooms.request(room.clone()).wait().is_err());
     assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
@@ -294,13 +294,13 @@ impl Request for Render {
 }
 
 impl Load<Picture> for Painter {
-    fn load(&self, request: &Picture, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &Picture, cx: &LoadContext) -> Result<Loaded, BoxError> {
         Load::<Room>::load(self, &request.0, cx)
     }
 }
 
 impl Load<Render> for Painter {
-    fn load(&self, request: &Render, cx: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &Render, cx: &LoadContext) -> Result<Loaded, BoxError> {
         Load::<Room>::load(self, &request.0, cx)
     }
 }
@@ -311,7 +311,7 @@ struct Thumbnails {
 }
 
 impl Load<Thumbnail> for Thumbnails {
-    fn load(&self, request: &Thumbnail, _: &LoadContext) -> Result<Loaded, LoadError> {
+    fn load(&self, request: &Thumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
         Ok(Loaded::Alternatives(vec![
             self.pictures.alternative(Picture(request.0.clone())),
             self.renders.alternative(Render(request.0.clone())),
@@ -358,7 +358,7 @@ fn alternatives_are_tried_in_order() {
         }))
         .wait()
         .unwrap_err();
-    assert_eq!(error.kind(), "test/thumbnail");
+    assert_eq!(error.request_kind(), "test/thumbnail");
     assert_eq!(
         error.message(),
         "test/picture: no paint; test/render: no paint"
@@ -658,7 +658,7 @@ fn priority_then_newest_runs_first() {
         fn lane(&self, _: &Room) -> Lane {
             Lane::new("narrow", 1)
         }
-        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, LoadError> {
+        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
             self.0.load(room, cx)
         }
     }

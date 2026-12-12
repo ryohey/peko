@@ -1,16 +1,16 @@
 //! Turning images into bytes for the disk and back.
 
-use crate::{Image, LoadError};
+use crate::{BoxError, Image};
 
 /// Reads one format.
 pub trait Decoder: Send + Sync + 'static {
     /// None when `bytes` are not this decoder's format.
-    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, LoadError>>;
+    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>>;
 }
 
 /// Writes images stored on disk.
 pub trait Encoder: Send + Sync + 'static {
-    fn encode(&self, image: &Image) -> Result<Vec<u8>, LoadError>;
+    fn encode(&self, image: &Image) -> Result<Vec<u8>, BoxError>;
 }
 
 /// Uncompressed pixels: `PEKO_RAW`, width and height (u32 little-endian),
@@ -21,7 +21,7 @@ pub struct Raw;
 const RAW_MAGIC: &[u8; 8] = b"PEKO_RAW";
 
 impl Decoder for Raw {
-    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, LoadError>> {
+    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>> {
         let rest = bytes.strip_prefix(RAW_MAGIC)?;
         let size = |at: usize| -> Option<u32> {
             Some(u32::from_le_bytes(rest.get(at..at + 4)?.try_into().ok()?))
@@ -34,7 +34,7 @@ impl Decoder for Raw {
 }
 
 impl Encoder for Raw {
-    fn encode(&self, image: &Image) -> Result<Vec<u8>, LoadError> {
+    fn encode(&self, image: &Image) -> Result<Vec<u8>, BoxError> {
         let mut out = Vec::with_capacity(16 + image.rgba().len());
         out.extend_from_slice(RAW_MAGIC);
         out.extend_from_slice(&image.width().to_le_bytes());
@@ -51,7 +51,7 @@ pub struct Jpeg;
 
 #[cfg(feature = "jpeg")]
 impl Decoder for Jpeg {
-    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, LoadError>> {
+    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>> {
         bytes.starts_with(&[0xff, 0xd8, 0xff]).then(|| {
             let pixels =
                 image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?.into_rgba8();
@@ -68,14 +68,14 @@ pub struct Png;
 
 #[cfg(feature = "png")]
 impl Decoder for Png {
-    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, LoadError>> {
+    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>> {
         const SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         bytes.starts_with(SIGNATURE).then(|| decode_png(bytes))
     }
 }
 
 #[cfg(feature = "png")]
-fn decode_png(bytes: &[u8]) -> Result<Image, LoadError> {
+fn decode_png(bytes: &[u8]) -> Result<Image, BoxError> {
     let mut decoder = png::Decoder::new(bytes);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info()?;
@@ -100,7 +100,7 @@ fn decode_png(bytes: &[u8]) -> Result<Image, LoadError> {
 
 #[cfg(feature = "png")]
 impl Encoder for Png {
-    fn encode(&self, image: &Image) -> Result<Vec<u8>, LoadError> {
+    fn encode(&self, image: &Image) -> Result<Vec<u8>, BoxError> {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, image.width(), image.height());
         encoder.set_color(png::ColorType::Rgba);

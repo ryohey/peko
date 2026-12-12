@@ -28,16 +28,17 @@ pub trait Load<R: Request>: Send + Sync + 'static {
         Lane::IO
     }
 
-    /// What is kept on disk.
-    fn store(&self, request: &R) -> Store {
+    /// What is kept on disk for the request.
+    fn disk_policy(&self, request: &R) -> DiskPolicy {
         let _ = request;
-        Store::Processed
+        DiskPolicy::Processed
     }
 
-    fn load(&self, request: &R, cx: &LoadContext) -> Result<Loaded, LoadError>;
+    fn load(&self, request: &R, cx: &LoadContext) -> Result<Loaded, BoxError>;
 }
 
-pub type LoadError = Box<dyn std::error::Error + Send + Sync>;
+/// The error a loader or codec gives: any error that can cross threads.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// What a load gives.
 pub enum Loaded {
@@ -56,15 +57,16 @@ pub struct LoadContext {
     pub target: Option<(u32, u32)>,
 }
 
-/// What is kept on disk for a kind.
+/// What is kept on disk for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Store {
+pub enum DiskPolicy {
     /// The processed image, encoded by the pipeline's encoder.
     Processed,
     /// The bytes loaded, processed again on each read (for sources that are
     /// dear to fetch and cheap to decode, such as URLs).
     Original,
-    Nothing,
+    /// Nothing: the image is kept in memory only.
+    Skip,
 }
 
 /// The revision of a request's sources: part of its disk key.
@@ -89,7 +91,8 @@ impl Revision {
 
     /// The file at `path` by size and modification time; unknown without
     /// them.
-    pub fn file(path: &Path) -> Self {
+    pub fn file(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref();
         let revision = std::fs::metadata(path).ok().and_then(|meta| {
             let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
             Some(format!(
@@ -116,7 +119,7 @@ impl Revision {
         self.0.is_some()
     }
 
-    pub(crate) fn text(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         self.0.as_deref()
     }
 }
