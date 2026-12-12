@@ -25,10 +25,29 @@ tests use the same pipeline as the app.
 
 ## Features
 
-| Feature | Adds |
-| --- | --- |
-| `png` (default) | PNG decoding, and PNG for stored images |
-| `jpeg` (default) | JPEG decoding |
-| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq |
+| Feature | Adds | Size in wasm, alone |
+| --- | --- | --- |
+| `png` (default) | PNG decoding, and PNG for stored images | 131 KB (62 KB gzipped) |
+| `jpeg` (default) | JPEG decoding | 205 KB (67 KB) |
+| `webp` (default) | WebP decoding, lossy and lossless | 194 KB (72 KB) |
+| `gif` (default) | GIF decoding | 78 KB (30 KB) |
+| `bmp` | BMP decoding | 79 KB (28 KB) |
+| `ico` | ICO decoding, such as favicons | 202 KB (88 KB) |
+| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq | |
+
+The four default formats add 483 KB together (182 KB gzipped) to a
+release build for the browser, measured with `opt-level = "z"` and LTO;
+formats share code, so the sizes overlap. To pick formats yourself, turn
+the defaults off and list the ones you want:
+
+```toml
+peko = { version = "0.1", default-features = false, features = ["jpeg", "webp"] }
+```
+
+`peko-gpui` decodes whatever its `peko` dependency enables. An animated
+GIF, WebP, or PNG shows its first frame. AVIF isn't offered: the `image`
+crate decodes it only through the native dav1d library. To read it
+anyway, or any other format, add your own `Decoder` with
+`PipelineBuilder::decoder`.
 
 For other data, see [cx-query](https://github.com/ryohey/cx-query).

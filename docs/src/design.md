@@ -61,8 +61,9 @@ they read. The app registers loaders once. Views pass values.
 ## Not yet
 
 - Prefetching a little past a list's visible range
-- Animated images: GIF, APNG, and animated WebP
+- Playing animated images: GIF, APNG, and animated WebP show their first
+  frame
 - Decoding large images at the size shown
 - Releasing memory when the system asks
 - Placeholders such as blurhash or thumbhash
-- More formats, such as WebP
+- AVIF, which needs a native decoder

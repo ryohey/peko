@@ -135,8 +135,9 @@ pub struct PipelineBuilder {
 }
 
 impl Default for PipelineBuilder {
-    /// 128 MiB of memory, no disk, PNG (with the `png` feature) and raw
-    /// pixels, a failure retried after 5 s.
+    /// 128 MiB of memory, no disk, a decoder for each format feature
+    /// enabled, PNG (with the `png` feature) or raw pixels on disk, a
+    /// failure retried after 5 s.
     fn default() -> Self {
         #[cfg(feature = "png")]
         let encoder: Arc<dyn Encoder> = Arc::new(crate::Png);
@@ -150,6 +151,14 @@ impl Default for PipelineBuilder {
                 Arc::new(crate::Png),
                 #[cfg(feature = "jpeg")]
                 Arc::new(crate::Jpeg),
+                #[cfg(feature = "webp")]
+                Arc::new(crate::WebP),
+                #[cfg(feature = "gif")]
+                Arc::new(crate::Gif),
+                #[cfg(feature = "bmp")]
+                Arc::new(crate::Bmp),
+                #[cfg(feature = "ico")]
+                Arc::new(crate::Ico),
                 Arc::new(Raw),
             ],
             encoder,

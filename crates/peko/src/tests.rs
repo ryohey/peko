@@ -706,3 +706,87 @@ fn files_and_bytes_load_without_registering_and_a_missing_loader_says_what_to_do
     let error = pipeline.request(room).wait().unwrap_err();
     assert!(error.message().contains("Pipeline::register"));
 }
+
+/// A 3 × 2 image of one colour in `format`, written by the `image` crate.
+#[cfg(any(feature = "webp", feature = "gif", feature = "bmp", feature = "ico"))]
+fn encoded(format: ::image::ImageFormat, rgba: [u8; 4]) -> Vec<u8> {
+    let image = ::image::RgbaImage::from_pixel(3, 2, ::image::Rgba(rgba));
+    let mut out = std::io::Cursor::new(Vec::new());
+    ::image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut out, format)
+        .unwrap();
+    out.into_inner()
+}
+
+#[cfg(any(feature = "webp", feature = "gif", feature = "bmp", feature = "ico"))]
+#[test]
+fn each_format_feature_decodes_its_format() {
+    use ::image::ImageFormat;
+
+    let formats = [
+        #[cfg(feature = "webp")]
+        ImageFormat::WebP,
+        #[cfg(feature = "gif")]
+        ImageFormat::Gif,
+        #[cfg(feature = "bmp")]
+        ImageFormat::Bmp,
+        #[cfg(feature = "ico")]
+        ImageFormat::Ico,
+    ];
+    let pipeline = Pipeline::new();
+    for format in formats {
+        let data = encoded(format, [200, 100, 50, 255]);
+        let image = pipeline
+            .request(Bytes {
+                id: format!("{format:?}"),
+                data: data.into(),
+            })
+            .wait()
+            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        assert_eq!((image.width(), image.height()), (3, 2), "{format:?}");
+        assert_eq!(image.rgba()[..4], [200, 100, 50, 255], "{format:?}");
+    }
+}
+
+#[cfg(feature = "gif")]
+#[test]
+fn an_animated_gif_gives_its_first_frame() {
+    use ::image::codecs::gif::GifEncoder;
+    use ::image::{Frame, Rgba, RgbaImage};
+
+    let mut data = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut data);
+        for shade in [10, 240] {
+            let frame = RgbaImage::from_pixel(2, 2, Rgba([shade, shade, shade, 255]));
+            encoder.encode_frame(Frame::new(frame)).unwrap();
+        }
+    }
+    let image = Pipeline::new()
+        .request(Bytes {
+            id: "animated".into(),
+            data: data.into(),
+        })
+        .wait()
+        .unwrap();
+    assert_eq!(image.rgba()[..4], [10, 10, 10, 255]);
+}
+
+#[test]
+fn an_unknown_format_names_what_this_build_reads() {
+    let error = Pipeline::new()
+        .request(Bytes {
+            id: "text".into(),
+            data: b"plain text".to_vec().into(),
+        })
+        .wait()
+        .unwrap_err();
+    let message = error.message();
+    assert!(message.starts_with("unknown image format"), "{message}");
+    if cfg!(feature = "webp") {
+        assert!(message.contains("WebP"), "{message}");
+    }
+    if !cfg!(feature = "bmp") {
+        assert!(message.contains("`bmp`"), "{message}");
+    }
+}

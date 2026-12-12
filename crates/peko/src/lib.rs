@@ -25,10 +25,18 @@ mod standard;
 mod storage;
 mod task;
 
+#[cfg(feature = "bmp")]
+pub use codec::Bmp;
+#[cfg(feature = "gif")]
+pub use codec::Gif;
+#[cfg(feature = "ico")]
+pub use codec::Ico;
 #[cfg(feature = "jpeg")]
 pub use codec::Jpeg;
 #[cfg(feature = "png")]
 pub use codec::Png;
+#[cfg(feature = "webp")]
+pub use codec::WebP;
 pub use codec::{Decoder, Encoder, Raw};
 pub use error::{Error, Outcome};
 pub use image::Image;

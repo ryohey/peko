@@ -11,14 +11,18 @@ keywords = ["image", "cache", "image-loading", "thumbnail", "gpui"]
 categories = ["multimedia::images", "caching"]
 
 [features]
-default = ["png", "jpeg"]
+default = ["png", "jpeg", "webp", "gif"]
 png = ["dep:png"]
-jpeg = ["dep:image"]
+jpeg = ["dep:image", "image/jpeg"]
+webp = ["dep:image", "image/webp"]
+gif = ["dep:image", "image/gif"]
+bmp = ["dep:image", "image/bmp"]
+ico = ["dep:image", "image/ico"]
 http = ["dep:ureq"]
 
 [dependencies]
 blake3 = "1"
-image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
+image = { version = "0.25", default-features = false, optional = true }
 moka = { version = "0.12", features = ["sync"] }
 png = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }

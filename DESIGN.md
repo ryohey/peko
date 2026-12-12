@@ -75,7 +75,9 @@ and tied to its entity model, so they stay in apps for now.
 | `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka, blake3, serde; codecs and HTTP behind features |
 | `peko-gpui` | `img`, built on gpui's `img(ImageSource::Custom)` | peko, gpui |
 
-`peko` decodes PNG and JPEG by default. Enable the `http` feature to load
+`peko` decodes PNG, JPEG, WebP and GIF by default, and BMP and ICO with
+their features; each format is a feature, so an app can leave out the
+ones it never sees. Enable the `http` feature to load
 URLs with `UrlLoader` over `ureq`; it stays off by default so an app that
 reads only files pulls in no HTTP client. GPUI support is in the separate `peko-gpui` crate.
 
@@ -156,7 +158,7 @@ to throw away.
 ### Load an image from a URL
 
 Enable the `http` feature; the pipeline then loads URLs with
-`UrlLoader`. PNG and JPEG decode by default.
+`UrlLoader`. PNG, JPEG, WebP and GIF decode by default.
 
 ```rust,no_run
 use peko::Pipeline;
@@ -509,14 +511,15 @@ What is left is mostly what the mobile loaders already have:
 - **Prefetching for lists**: load a little past the visible range
   (`UICollectionViewDataSourcePrefetching`), given the range a virtual
   list shows.
-- **Animated images**: GIF, APNG and animated WebP, frame by frame.
+- **Animated images**: GIF, APNG and animated WebP, frame by frame;
+  today each shows its first frame.
 - **Decoding small**: read a large image at the size shown instead of
   decoding it whole and shrinking it (ImageIO's thumbnails). `Resize`
   today decodes the whole image first; `LoadContext::target` already lets
   a source do better.
 - **Memory pressure**: release memory caches when the system asks.
 - **Placeholders**: blurhash or thumbhash shown while the image loads.
-- **More formats** as features: `webp`, `image`.
+- **AVIF**, once it decodes without a native library.
 
 ## Development
 

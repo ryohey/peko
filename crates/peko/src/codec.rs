@@ -44,24 +44,113 @@ impl Encoder for Raw {
     }
 }
 
-/// JPEG decoded to RGBA8.
-#[cfg(feature = "jpeg")]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Jpeg;
+/// Decoders for the formats read through the `image` crate, each behind
+/// its own feature. A format is told by its first bytes.
+macro_rules! image_decoder {
+    ($(#[$doc:meta])* $name:ident, $feature:literal, $format:ident, $matches:expr) => {
+        $(#[$doc])*
+        #[cfg(feature = $feature)]
+        #[derive(Debug, Clone, Copy, Default)]
+        pub struct $name;
 
-#[cfg(feature = "jpeg")]
-impl Decoder for Jpeg {
-    fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>> {
-        bytes.starts_with(&[0xff, 0xd8, 0xff]).then(|| {
-            let pixels =
-                image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?.into_rgba8();
-            Image::new(pixels.width(), pixels.height(), pixels.into_raw())
-                .ok_or_else(|| "JPEG size mismatch".into())
-        })
+        #[cfg(feature = $feature)]
+        impl Decoder for $name {
+            fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>> {
+                let matches: fn(&[u8]) -> bool = $matches;
+                matches(bytes).then(|| decode_image(bytes, image::ImageFormat::$format))
+            }
+        }
+    };
+}
+
+image_decoder!(
+    /// JPEG (feature `jpeg`, on by default).
+    Jpeg,
+    "jpeg",
+    Jpeg,
+    |b| b.starts_with(&[0xff, 0xd8, 0xff])
+);
+image_decoder!(
+    /// WebP, lossy or lossless (feature `webp`, on by default). An
+    /// animated WebP gives its first frame.
+    WebP,
+    "webp",
+    WebP,
+    |b| b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP"
+);
+image_decoder!(
+    /// GIF (feature `gif`, on by default). An animated GIF gives its
+    /// first frame.
+    Gif,
+    "gif",
+    Gif,
+    |b| b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")
+);
+image_decoder!(
+    /// BMP (feature `bmp`).
+    Bmp,
+    "bmp",
+    Bmp,
+    |b| b.starts_with(b"BM")
+);
+image_decoder!(
+    /// ICO, the largest image in the file (feature `ico`).
+    Ico,
+    "ico",
+    Ico,
+    |b| b.starts_with(&[0, 0, 1, 0])
+);
+
+#[cfg(any(
+    feature = "jpeg",
+    feature = "webp",
+    feature = "gif",
+    feature = "bmp",
+    feature = "ico"
+))]
+fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<Image, BoxError> {
+    let pixels = image::load_from_memory_with_format(bytes, format)?.into_rgba8();
+    Image::new(pixels.width(), pixels.height(), pixels.into_raw())
+        .ok_or_else(|| format!("{format:?} size mismatch").into())
+}
+
+/// The formats peko can decode, with the feature of each and whether this
+/// build has it.
+pub(crate) const FORMATS: &[(&str, &str, bool)] = &[
+    ("PNG", "png", cfg!(feature = "png")),
+    ("JPEG", "jpeg", cfg!(feature = "jpeg")),
+    ("WebP", "webp", cfg!(feature = "webp")),
+    ("GIF", "gif", cfg!(feature = "gif")),
+    ("BMP", "bmp", cfg!(feature = "bmp")),
+    ("ICO", "ico", cfg!(feature = "ico")),
+];
+
+/// The error for bytes no decoder reads: what this build reads, and the
+/// features that add the rest.
+pub(crate) fn unknown_format() -> String {
+    let list = |on: bool, f: fn(&(&str, &str, bool)) -> String| {
+        FORMATS
+            .iter()
+            .filter(|format| format.2 == on)
+            .map(f)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let reads = list(true, |format| format.0.to_owned());
+    let missing = list(false, |format| format!("`{}`", format.1));
+    match (reads.is_empty(), missing.is_empty()) {
+        (false, true) => format!("unknown image format (this build reads {reads})"),
+        (false, false) => format!(
+            "unknown image format (this build reads {reads}; peko's features {missing} add more)"
+        ),
+        _ => format!(
+            "unknown image format (this build reads none; enable peko's features {missing})"
+        ),
     }
 }
 
-/// PNG: any PNG read as RGBA8, written as RGBA8 with fast compression.
+/// PNG (feature `png`, on by default): any PNG read as RGBA8, written as
+/// RGBA8 with fast compression. An animated PNG gives its first frame.
 #[cfg(feature = "png")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Png;

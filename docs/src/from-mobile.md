@@ -26,7 +26,7 @@ for example to prefetch the next page of a feed's avatars.
 
 `Pipeline::new()` already loads file paths and bytes. With the `http`
 feature it loads URLs too, so `img("https://...")` works after
-`peko_gpui::init`. PNG and JPEG decode by default. To fetch URLs through
+`peko_gpui::init`. PNG, JPEG, WebP, and GIF decode by default. To fetch URLs through
 your app's own HTTP client, register a `Load<Url>` of your own; it
 replaces the built-in one.
 
@@ -38,7 +38,7 @@ replaces the built-in one.
   itself. Here, ask for the size you draw (`Resize::cover(96, 96)` for an
   avatar) so memory and the disk cache hold small images.
 - **No transitions or blurhash yet.** An image appears when it is ready.
-- **PNG and JPEG only.** GIF, WebP, and animated images aren't decoded
-  yet; a CDN that can serve JPEG (Bluesky's `@jpeg` URLs) works.
+- **Animated images show their first frame.** GIF and WebP decode, but
+  don't play.
 - **Loads aren't cancelled by scrolling.** Once a frame asks for an image,
   its load runs to the end even if the image scrolls away.

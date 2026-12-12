@@ -37,8 +37,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Enable `http` to load HTTP and HTTPS URLs. PNG and JPEG decode by
-default. If you know expo-image or Kingfisher,
+Enable `http` to load HTTP and HTTPS URLs. PNG, JPEG, WebP, and GIF
+decode by default, and BMP and ICO with their features. Each format is a
+feature, so you can leave out the ones you don't need. If you know expo-image or Kingfisher,
 [Coming from expo-image and Kingfisher](https://ryohey.github.io/peko/from-mobile.html)
 maps their names to the ones here.
 

@@ -31,8 +31,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A string becomes a `Url` request and a path becomes a `FilePath`. PNG and
-JPEG decode by default.
+A string becomes a `Url` request and a path becomes a `FilePath`. PNG,
+JPEG, WebP, and GIF decode by default; see
+[Features](introduction.md#features) to add BMP and ICO or to leave
+formats out.
 
 ## Resize and cache on disk
 
