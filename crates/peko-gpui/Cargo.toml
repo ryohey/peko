@@ -1,13 +1,13 @@
 [package]
 name = "peko-gpui"
-description = "peko's images in gpui: an img that asks a peko pipeline"
+description = "A GPUI image element backed by a peko pipeline"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords = ["gpui", "image", "cache"]
+keywords = ["gpui", "image", "image-loading", "cache"]
 categories = ["gui", "multimedia::images", "caching"]
 
 [dependencies]

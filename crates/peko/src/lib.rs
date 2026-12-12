@@ -1,5 +1,5 @@
-//! Images loaded through memory and disk caches, in the manner of
-//! Kingfisher, SDWebImage and Nuke, from typed requests.
+//! Image loading with typed requests and memory and disk caches, modeled on
+//! Kingfisher, SDWebImage, and Nuke.
 //!
 //! * A request is a value of its own type ([`Request`]) that names one image.
 //! * A loader is bound to a request type ([`Load`]); registering it on a

@@ -1,13 +1,13 @@
 [package]
 name = "peko"
-description = "Images loaded through memory and disk caches from typed requests, in the manner of Kingfisher, SDWebImage and Nuke"
+description = "Image loading with typed requests and memory and disk caches, modeled on Kingfisher, SDWebImage, and Nuke"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
 homepage.workspace = true
-keywords = ["image", "cache", "thumbnail", "resize"]
+keywords = ["image", "cache", "image-loading", "thumbnail", "gpui"]
 categories = ["multimedia::images", "caching"]
 
 [features]
