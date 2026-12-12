@@ -5,6 +5,14 @@ loads a URL, a file, or an app asset and draws it. `peko_gpui::img`
 takes the same arguments for URLs and files and returns the same `Img`,
 so switching is mostly one `use` line.
 
+## Which GPUI
+
+peko-gpui builds on [`gpui`](https://crates.io/crates/gpui), the crate Zed
+publishes. gpui-kit 0.13 still builds on `gpui-pre` 0.3.16 or GPUI Fast,
+whose types don't mix with `gpui`'s, so the two can't share an app yet.
+Once gpui-kit moves to the official crate, peko-gpui drops into a gpui-kit
+app as it is. An app on the official `gpui` can switch today.
+
 ## Switching
 
 Call `init` once when the app starts, then import peko's `img` in place
@@ -39,12 +47,8 @@ GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
 | Priority | None | Per image, with `Priority` |
 | Your own sources | A closure that returns pixels | A source type and a loader, cached like a URL |
 
-## Where it isn't a drop-in
+## What stays with GPUI's img
 
-- **The GPUI crate.** peko-gpui builds on the `gpui` crate that Zed
-  publishes. gpui-kit 0.13 builds on `gpui-pre` 0.3.16 or GPUI Fast,
-  which are separate crates, and their types don't mix with `gpui`'s. So
-  peko-gpui doesn't build into a gpui-kit app today.
 - **Strings that aren't URLs.** GPUI reads such a string from the app's
   assets. peko takes every string as a URL. Keep `gpui::img` for bundled
   assets; the two work side by side.
