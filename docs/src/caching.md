@@ -18,10 +18,13 @@ img(request) ─▶ memory ──hit──▶ draw
   so a frame never touches the disk.
 - **One load per key.** A second request for a key in flight joins the
   first.
-- **Skipped before it starts, finished once started.** A load nobody waits
-  for is skipped if it hasn't started. A started load finishes and is
+- **Cancelled when nobody waits.** Dropping every `Task` of a load
+  cancels it. A load that hasn't started is skipped. A download stops
+  between chunks, and your own loader can stop early by checking
+  `LoadContext::is_cancelled`. A cancelled load is neither cached nor kept
+  as a failure. What a loader has already given is still decoded and
   cached, so a row that leaves the screen for a frame doesn't throw away a
-  decode.
+  download.
 - **Priority, then newest.** Within a lane, higher `Priority` goes first,
   then the most recent request. While scrolling, the rows just shown load
   first.

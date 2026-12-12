@@ -58,6 +58,11 @@ A load returns decoded pixels (`Loaded::Image`), encoded bytes
 `cx.target` is the size of the first resize step. A source that can make
 a small image cheaply, such as a texture's smaller mip, can use it.
 
+A loader that takes a while can check `cx.is_cancelled()` between steps
+and return early with any error once nobody waits for the image. That
+error isn't kept as a failure. `UrlLoader` checks between chunks of the
+body.
+
 Register the loader once where the app is set up. Pass it what it needs
 as fields.
 

@@ -162,11 +162,27 @@ impl Load<Url> for UrlLoader {
         crate::DiskPolicy::Original
     }
 
-    fn load(&self, request: &Url, _: &LoadContext) -> Result<Loaded, BoxError> {
+    /// Reads the body in chunks of 64 KiB, stopping when the load is
+    /// cancelled; at most 10 MiB, as `ureq` reads by default.
+    fn load(&self, request: &Url, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        use std::io::Read;
+
+        const LIMIT: u64 = 10 << 20;
         let mut response = self.0.get(&request.0).call()?;
         if !response.status().is_success() {
             return Err(format!("HTTP status {}", response.status()).into());
         }
-        Ok(Loaded::Bytes(response.body_mut().read_to_vec()?))
+        let mut body = response.body_mut().with_config().limit(LIMIT).reader();
+        let mut bytes = Vec::new();
+        let mut chunk = vec![0; 64 << 10];
+        loop {
+            if cx.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            match body.read(&mut chunk)? {
+                0 => return Ok(Loaded::Bytes(bytes)),
+                n => bytes.extend_from_slice(&chunk[..n]),
+            }
+        }
     }
 }

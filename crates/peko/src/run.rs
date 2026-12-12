@@ -25,6 +25,8 @@ enum Produced {
     Image(Image),
     /// Other requests to try, and where the winner is stored for this one.
     Alternatives(Vec<Alternative>, Option<DiskKey>),
+    /// Nobody waits any more; the flight is gone.
+    Cancelled,
 }
 
 impl<R: Request> Run<R> {
@@ -34,15 +36,11 @@ impl<R: Request> Run<R> {
             key: self.key.clone(),
             job: self.job.clone(),
         };
-        {
-            // Skip a load nobody waits for; joiners hold this lock.
-            let mut flights = self.shared.flights();
-            if !self.job.wanted() {
-                flights.remove(&self.key);
-                return;
-            }
+        if self.cancelled() {
+            return;
         }
         match self.produce() {
+            Ok(Produced::Cancelled) => {}
             Ok(Produced::Image(image)) => finish.complete(Ok(Arc::new(image))),
             Ok(Produced::Alternatives(list, store)) => finish.next(
                 list.into(),
@@ -53,6 +51,13 @@ impl<R: Request> Run<R> {
             ),
             Err(message) => finish.complete(Err(Arc::new(Error::new(R::KIND, message)))),
         }
+    }
+
+    /// Whether nobody waits for the load any more, in which case it is
+    /// taken out of flight. Joiners hold the same lock, so none joins a
+    /// load being dropped.
+    fn cancelled(&self) -> bool {
+        self.shared.cancelled(&self.key, &self.job)
     }
 
     fn produce(&self) -> Result<Produced, String> {
@@ -75,12 +80,15 @@ impl<R: Request> Run<R> {
         }
         let cx = LoadContext {
             target: self.steps.first().and_then(Step::target),
+            job: Some(self.job.clone()),
         };
-        let loaded = self
-            .loader
-            .load(&self.request, &cx)
-            .map_err(|e| e.to_string())?;
-        let image = match loaded {
+        // What a loader gives is finished and cached even if nobody waits
+        // any more; a loader that saw the cancel failed for it.
+        let loaded = match self.loader.load(&self.request, &cx) {
+            Err(_) if self.cancelled() => return Ok(Produced::Cancelled),
+            loaded => loaded,
+        };
+        let image = match loaded.map_err(|e| e.to_string())? {
             Loaded::Image(image) => image,
             Loaded::Bytes(bytes) => {
                 let image = self.shared.decode(&bytes)?;
@@ -104,6 +112,19 @@ impl Shared {
     fn read(&self, key: &DiskKey) -> Option<Image> {
         let bytes = self.disk.as_ref()?.get(key).ok()??;
         self.decode(&bytes).ok()
+    }
+
+    /// Whether nobody waits for `job` any more, in which case it is taken
+    /// out of flight.
+    pub(crate) fn cancelled(&self, key: &CacheKey, job: &Arc<Job>) -> bool {
+        let mut flights = self.flights();
+        if job.wanted() {
+            return false;
+        }
+        if flights.get(key).is_some_and(|j| Arc::ptr_eq(j, job)) {
+            flights.remove(key);
+        }
+        true
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<Image, String> {
@@ -154,6 +175,9 @@ impl Finish {
         store: Option<DiskKey>,
         mut errors: Vec<String>,
     ) {
+        if self.shared.cancelled(&self.key, &self.job) {
+            return;
+        }
         let Some(alternative) = list.pop_front() else {
             let message = match errors.is_empty() {
                 true => "no alternatives".to_owned(),

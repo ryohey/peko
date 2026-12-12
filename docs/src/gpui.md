@@ -36,6 +36,19 @@ A frame reads memory only. On a miss, the load starts once per key, and
 every view that drew the image is notified when it's ready. Views hold no
 entity, handle, or subscription.
 
+## Loads follow what is drawn
+
+Each image element holds its load in its element state. GPUI drops the
+state of an element that isn't drawn in a frame: a row scrolled out of a
+`uniform_list`, a closed view, an `img` now showing another request. When
+no element and no other `Task` waits for a load, it's cancelled: it's
+skipped if it hasn't started, and a download stops between chunks. An
+image that scrolls back in starts its load again, and joins it if it's
+still running.
+
+To keep loading what isn't on screen, such as the next page of a feed,
+call `prefetch()`. A prefetch is never cancelled.
+
 ## Give every image an id
 
 GPUI keeps an `Img`'s loading state in element state, which needs an id.

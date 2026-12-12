@@ -103,7 +103,8 @@ use the same pipeline as the app.
    target size, so a source can decode a small mip or render at that size.
 4. **The pipeline runs the flow.** Memory, then (on a lane) revision, disk,
    load, process, store. One load per key at a time; a request nobody waits
-   for any more is skipped before it starts and finished once started.
+   for any more is skipped before it starts, and a loader can stop once
+   started by checking `LoadContext::is_cancelled`.
    Lanes are threads with a width; within a lane, higher priority first,
    then the newest.
 5. **Storage is swappable.** `MemoryStorage` holds decoded images (moka,
@@ -390,10 +391,14 @@ img(request) ─▶ memory ──hit──▶ draw
   only; a frame never touches the disk.
 - **One load per key.** A second request for a key in flight joins the
   first load's `Task`.
-- **Skipped before it starts, finished once started.** When every task of
-  a load is dropped before its lane picks it up, the load is skipped. A
-  started load finishes and is cached: a row that leaves the screen for
-  one frame while scrolling does not throw away a decode or a render.
+- **Cancelled when nobody waits.** When every task of a load is dropped
+  before its lane picks it up, the load is skipped. A started load is
+  asked through `LoadContext::is_cancelled`: `UrlLoader` stops between
+  chunks of the body, and a renderer can stop between passes. Whatever a
+  loader has given is still decoded and cached, so a row that leaves the
+  screen for one frame while scrolling does not throw away a download, a
+  decode or a render. In GPUI the task lives in the element's state,
+  which GPUI drops when the element is not drawn.
 - **Priority, then the newest.** Within a lane, higher `Priority` first,
   then the most recent request. While scrolling, the rows just shown load
   before the ones already scrolled past.
@@ -497,7 +502,7 @@ peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile",
 | original vs processed on disk | `DiskPolicy::Original` / `DiskPolicy::Processed` |
 | a placeholder image, alternative sources | `Loaded::Alternatives`; gpui's `with_loading` / `with_fallback` |
 | download priority, prefetchers | `Priority`, lanes, `prefetch` |
-| task coalescing | one load per key, skipped before start, finished after |
+| task coalescing, cancelling | one load per key; dropping every task cancels it |
 
 gpui-query, which brings TanStack Query to gpui, keys by strings and
 takes the fetch at the call site; with it the keys and the loading come

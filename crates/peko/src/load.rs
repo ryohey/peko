@@ -1,7 +1,9 @@
+use crate::task::Job;
 use crate::{Image, Lane, Priority, Step, Task};
 use serde::Serialize;
 use std::hash::Hash;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 /// A value that names one image. Its type picks the loader; its value is
@@ -51,12 +53,24 @@ pub enum Loaded {
 }
 
 /// What a load knows of the image wanted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct LoadContext {
     /// The size the first step makes, if any: a source can decode a
     /// small mip or render at about this size.
     pub target: Option<(u32, u32)>,
+    /// The load this is, asked whether anyone still waits.
+    pub(crate) job: Option<Arc<Job>>,
+}
+
+impl LoadContext {
+    /// Whether every task waiting on this load has been dropped. A loader
+    /// that takes a while (a download, a render) can check between steps
+    /// and return any error: the error of a cancelled load is not kept as
+    /// a failure. Never true for a prefetch or a detached task.
+    pub fn is_cancelled(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.wanted())
+    }
 }
 
 /// What is kept on disk for a request.

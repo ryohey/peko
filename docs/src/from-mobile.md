@@ -15,6 +15,7 @@ it, and the same image is loaded once however many views show it.
 | `recyclingKey` | `.id(..)`, unique among siblings |
 | `cachePolicy="memory-disk"` | a pipeline built with `.disk(FileDisk::new(..))` |
 | `Image.prefetch(urls)` | `pipeline.request(url).prefetch()` |
+| `task.cancel()` (Kingfisher, Nuke) | drop the `Task`, or `task.cancel()` |
 | `priority="high"` | `img_with(url, \|ask\| ask.priority(Priority::High))` |
 | `DownsamplingImageProcessor` | `img_with(url, \|ask\| ask.resize(Resize::cover(w, h)))` |
 | a custom data provider | a request type and `impl Load<R>` |
@@ -40,5 +41,7 @@ replaces the built-in one.
 - **No transitions or blurhash yet.** An image appears when it is ready.
 - **Animated images show their first frame.** GIF and WebP decode, but
   don't play.
-- **Loads aren't cancelled by scrolling.** Once a frame asks for an image,
-  its load runs to the end even if the image scrolls away.
+- **Cancelling takes no code.** An image that is no longer drawn, because
+  it scrolled out of a list or its view closed, lets go of its load. With
+  no one else waiting, the download stops. Views have no `cancel()` to
+  call.

@@ -17,20 +17,27 @@
 //! A frame asks memory only; a miss starts the load and the view that drew
 //! the image is notified when it is in. The images gpui draws are kept per
 //! key up to a byte limit and released from the GPU when evicted.
+//!
+//! A load belongs to the elements that draw its image. An element not drawn
+//! in a frame (scrolled out of a list, its view closed or showing another
+//! image) lets go of the load, and a load no element and no other task
+//! waits for is cancelled. To keep loading what is off screen, prefetch it
+//! with [`peko::Ask::prefetch`].
 
-use gpui::{App, EntityId, Global, ImageCacheError, ImageSource, Img, RenderImage, Window};
-use peko::{Ask, CacheKey, Image, IntoRequest, Pipeline};
-use std::collections::HashMap;
+use gpui::{
+    App, ElementId, EntityId, Global, ImageCacheError, ImageSource, Img, RenderImage, Window,
+};
+use peko::{Ask, Image, IntoRequest, Pipeline, Task};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 mod shown;
 use shown::Shown;
 
-/// The pipeline `img` asks, the images drawn and the views waiting.
+/// The pipeline `img` asks and the images drawn.
 struct Peko {
     pipeline: Pipeline,
     shown: Shown,
-    waiting: HashMap<CacheKey, Vec<EntityId>>,
 }
 
 impl Global for Peko {}
@@ -75,7 +82,6 @@ pub fn init_with_config(cx: &mut App, pipeline: Pipeline, config: Config) {
     cx.set_global(Peko {
         pipeline,
         shown: Shown::new(config.drawn_image_limit),
-        waiting: HashMap::new(),
     });
 }
 
@@ -128,30 +134,42 @@ fn show<R: peko::Request>(
         Some(Err(failure)) => return Some(Err(error(failure))),
         None => {}
     }
+    // The element's state holds its task: gpui drops the state of an
+    // element not drawn in a frame, and with it the task.
     let view = window.current_view();
-    let waiting = cx
-        .global_mut::<Peko>()
-        .waiting
-        .entry(key.clone())
-        .or_default();
-    let first = waiting.is_empty();
-    if !waiting.contains(&view) {
-        waiting.push(view);
-    }
-    if first {
+    let mut hasher = std::hash::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let id = ElementId::NamedInteger("peko".into(), hasher.finish());
+    window.with_global_id(id, |id, window| {
+        window.with_element_state(id, |loading: Option<Loading>, _| {
+            ((), loading.unwrap_or_else(|| Loading::start(ask, view, cx)))
+        });
+    });
+    None
+}
+
+/// A load an element waits for.
+struct Loading {
+    _task: Task,
+}
+
+impl Loading {
+    /// Start `ask` and redraw `view` when it is done; a cancelled load
+    /// redraws nothing.
+    fn start<R: peko::Request>(ask: Ask<R>, view: EntityId, cx: &mut App) -> Self {
         let task = ask.start();
+        let (done, finished) = futures_channel::oneshot::channel();
+        task.on_done(move |_| {
+            done.send(()).ok();
+        });
         cx.spawn(async move |cx| {
-            task.await.ok();
-            cx.update(|cx| {
-                let views = cx.global_mut::<Peko>().waiting.remove(&key);
-                for view in views.into_iter().flatten() {
-                    cx.notify(view);
-                }
-            });
+            if finished.await.is_ok() {
+                cx.update(|cx| cx.notify(view));
+            }
         })
         .detach();
+        Self { _task: task }
     }
-    None
 }
 
 fn error(message: impl std::fmt::Display) -> ImageCacheError {

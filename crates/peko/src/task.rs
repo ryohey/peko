@@ -55,9 +55,15 @@ impl Job {
     }
 }
 
-/// A wait for one image. Dropping every task of a load that has not
-/// started skips it; a started load finishes and is cached.
-#[must_use = "dropping every task of a load that has not started skips it"]
+/// A wait for one image. Dropping every task of a load cancels it: a load
+/// that has not started is skipped, and a loader that checks
+/// [`LoadContext::is_cancelled`](crate::LoadContext::is_cancelled), as
+/// `UrlLoader` does between chunks, stops early. A cancelled load is
+/// neither cached nor kept as a failure, and the callbacks given to
+/// [`Task::on_done`] are dropped without a call. What a loader has already
+/// given is still decoded and cached. [`Task::detach`] keeps a load going
+/// with no task.
+#[must_use = "dropping every task of a load cancels it"]
 pub struct Task {
     job: Arc<Job>,
 }
@@ -109,6 +115,10 @@ impl Task {
     pub fn detach(self) {
         self.job.state().kept = true;
     }
+
+    /// Stop waiting: the same as dropping the task, named for reading. The
+    /// load is cancelled when no other task waits on it.
+    pub fn cancel(self) {}
 }
 
 impl Drop for Task {
@@ -158,6 +168,17 @@ impl Future for TaskFuture {
             });
         }
         Poll::Pending
+    }
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = self.state();
+        f.debug_struct("Job")
+            .field("done", &state.outcome.is_some())
+            .field("waiters", &state.waiters)
+            .field("kept", &state.kept)
+            .finish_non_exhaustive()
     }
 }
 

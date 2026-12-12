@@ -63,7 +63,7 @@ impl Load<Room> for Painter {
             gate.wait();
         }
         self.loads.fetch_add(1, Ordering::SeqCst);
-        self.seen.lock().unwrap().push((room.clone(), *cx));
+        self.seen.lock().unwrap().push((room.clone(), cx.clone()));
         if self.fail {
             return Err("no paint".into());
         }
@@ -244,6 +244,70 @@ fn a_task_dropped_before_its_load_starts_skips_it() {
         .map(|s| s.0.id)
         .collect();
     assert_eq!(seen, [1, 3]);
+}
+
+/// Wait until no load is in flight.
+fn settle(pipeline: &Pipeline) {
+    for _ in 0..2000 {
+        if format!("{pipeline:?}").contains("in_flight: 0") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("loads still in flight: {pipeline:?}");
+}
+
+#[test]
+fn a_load_dropped_once_loaded_is_still_cached() {
+    let gate = Arc::new(Barrier::new(2));
+    let painter = Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    };
+    let pipeline = pipeline();
+    let rooms = pipeline.register(painter.clone());
+    let room = Room {
+        id: 7,
+        night: false,
+    };
+    let task = rooms.request(room.clone()).start();
+    while painter.entered.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    task.cancel();
+    gate.wait();
+    settle(&pipeline);
+    // The loader never looked, so what it gave is kept.
+    assert!(matches!(rooms.request(room).cached(), Some(Ok(_))));
+}
+
+#[test]
+fn a_loader_sees_its_load_cancelled() {
+    struct Waits(Arc<AtomicUsize>);
+    impl Load<Room> for Waits {
+        fn load(&self, _: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            for _ in 0..2000 {
+                if cx.is_cancelled() {
+                    return Err("cancelled".into());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err("never cancelled".into())
+        }
+    }
+    let entered = Arc::new(AtomicUsize::new(0));
+    let pipeline = pipeline();
+    let rooms = pipeline.register(Waits(entered.clone()));
+    let room = Room { id: 1, night: true };
+    let task = rooms.request(room.clone()).start();
+    while entered.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(task);
+    settle(&pipeline);
+    // Cancelled, not failed: no failure is kept for the request.
+    assert!(rooms.request(room).cached().is_none());
 }
 
 #[test]
@@ -789,4 +853,39 @@ fn an_unknown_format_names_what_this_build_reads() {
     if !cfg!(feature = "bmp") {
         assert!(message.contains("`bmp`"), "{message}");
     }
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn a_cancelled_download_stops_reading() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    // A body that never ends: a chunk every few milliseconds until the
+    // client goes away.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/slow", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut sent = 0;
+        while stream.write_all(&[0; 1024]).is_ok() && sent < 10_000 {
+            sent += 1;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        sent
+    });
+    let pipeline = pipeline();
+    let task = pipeline.request(url.clone()).start();
+    std::thread::sleep(Duration::from_millis(50));
+    drop(task);
+    settle(&pipeline);
+    assert!(pipeline.request(url).cached().is_none());
+    assert!(server.join().unwrap() < 10_000, "the download stopped");
 }

@@ -12,6 +12,7 @@ categories = ["gui", "multimedia::images", "caching"]
 
 [dependencies]
 anyhow = "1"
+futures-channel = "0.3"
 gpui = { package = "gpui-pre", version = "0.3", default-features = false }
 peko = { path = "../peko", version = "0.1", default-features = false }
 image = { version = "0.25", default-features = false }

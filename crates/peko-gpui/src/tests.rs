@@ -1,5 +1,8 @@
 use super::*;
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, TestAppContext, div, px};
+use gpui::{
+    Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestAppContext, div,
+    px,
+};
 use peko::{BoxError, Load, LoadContext, Loaded, Request, Resize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -60,7 +63,66 @@ fn a_drawn_request_loads_once_and_redraws_its_view() {
     }
     assert_eq!(cx.update(|_, cx| shown(cx)), 2);
     assert_eq!(swatches.0.load(Ordering::SeqCst), 2);
-    assert!(cx.update(|_, cx| cx.global::<Peko>().waiting.is_empty()));
+}
+
+/// Loads that last until they are cancelled, like a slow download.
+#[derive(Clone, Default)]
+struct Endless {
+    entered: Arc<AtomicUsize>,
+    cancelled: Arc<AtomicUsize>,
+}
+
+impl Load<Swatch> for Endless {
+    fn load(&self, _: &Swatch, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        for _ in 0..2000 {
+            if cx.is_cancelled() {
+                self.cancelled.fetch_add(1, Ordering::SeqCst);
+                return Err("cancelled".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("never cancelled".into())
+    }
+}
+
+struct Toggle(bool);
+
+impl Render for Toggle {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let image = self.0.then(|| img(Swatch(9)).id("swatch").size(px(16.)));
+        div().children(image)
+    }
+}
+
+#[test]
+fn an_image_no_longer_drawn_cancels_its_load() {
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let endless = Endless::default();
+    let pipeline = Pipeline::builder().build();
+    pipeline.register(endless.clone());
+    app.update(|cx| init(cx, pipeline.clone()));
+    let (view, cx) = app.add_window_view(|_, _| Toggle(true));
+    while endless.entered.load(Ordering::SeqCst) == 0 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    view.update(cx, |toggle, cx| {
+        toggle.0 = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for _ in 0..200 {
+        if format!("{pipeline:?}").contains("in_flight: 0") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(format!("{pipeline:?}").contains("in_flight: 0"));
+    assert_eq!(endless.cancelled.load(Ordering::SeqCst), 1);
+    assert!(pipeline.request(Swatch(9)).cached().is_none());
+    assert_eq!(cx.update(|_, cx| shown(cx)), 0);
 }
 
 #[test]
