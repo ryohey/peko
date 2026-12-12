@@ -12,7 +12,7 @@ cargo run --locked -p peko --features http --example load_url -- https://httpbin
 
 ```toml
 [dependencies]
-peko = { git = "https://github.com/ryohey/peko.git", features = ["http"] }
+peko = { version = "0.1", features = ["http"] }
 ```
 
 ## Load an image
@@ -64,7 +64,7 @@ get a `Task`, then await it or pass a callback to `on_done`.
 ## Use it in GPUI
 
 ```toml
-peko-gpui = { git = "https://github.com/ryohey/peko.git" }
+peko-gpui = "0.1"
 ```
 
 Call `init` once with the pipeline, then render images by request.

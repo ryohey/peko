@@ -6,7 +6,9 @@ edition.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
+homepage.workspace = true
 keywords = ["gpui", "image", "cache"]
+categories = ["gui", "multimedia::images", "caching"]
 
 [dependencies]
 anyhow = "1"

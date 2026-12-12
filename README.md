@@ -40,20 +40,20 @@ and `jpeg` for JPEG decoding. PNG is enabled by default.
 
 | Crate | Use it for |
 | --- | --- |
-| [`peko`](crates/peko) | Typed image requests, loaders, resizing, and memory and disk caches |
-| [`peko-gpui`](crates/peko-gpui) | A GPUI `Img` backed by the same pipeline |
+| [`peko`](https://github.com/ryohey/peko/tree/main/crates/peko) | Typed image requests, loaders, resizing, and memory and disk caches |
+| [`peko-gpui`](https://github.com/ryohey/peko/tree/main/crates/peko-gpui) | A GPUI `Img` backed by the same pipeline |
 
 In GPUI, call `peko_gpui::init(cx, pipeline)` once. With `UrlLoader`
 registered, a view can render `peko_gpui::img(url).id("cover")`.
 
-See [the design notes](DESIGN.md) for custom loaders, disk storage, and
+See [the design notes](https://github.com/ryohey/peko/blob/main/DESIGN.md) for custom loaders, disk storage, and
 why peko grew out of a thumbnail grid. For typed data queries, see
 [cx-query](https://github.com/ryohey/cx-query).
 
 ## Development
 
 Linux is the primary CI platform. CI also tests the workspace on Windows.
-See [Contributing](CONTRIBUTING.md) for local checks and
+See [Contributing](https://github.com/ryohey/peko/blob/main/CONTRIBUTING.md) for local checks and
 [GitHub Actions](https://github.com/ryohey/peko/actions) for CI runs.
 
 ## License
