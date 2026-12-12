@@ -773,7 +773,7 @@ fn file_disk_trims_the_least_recently_used() {
 }
 
 #[test]
-fn priority_then_newest_runs_first() {
+fn priority_then_oldest_runs_first() {
     let gate = Arc::new(Barrier::new(2));
     let painter = Painter {
         gate: Some(gate.clone()),
@@ -814,7 +814,45 @@ fn priority_then_newest_runs_first() {
         .iter()
         .map(|s| s.0.id)
         .collect();
-    assert_eq!(order, [0, 4, 3, 2, 1]);
+    assert_eq!(order, [0, 4, 2, 3, 1]);
+}
+
+#[test]
+fn a_grid_loads_in_the_order_it_was_asked_for() {
+    // A view draws its cells top to bottom and asks in that order; with one
+    // thread, the images should arrive in that order too.
+    let gate = Arc::new(Barrier::new(2));
+    let painter = Painter {
+        gate: Some(gate.clone()),
+        ..Painter::default()
+    };
+    struct Narrow(Painter);
+    impl Loader<Room> for Narrow {
+        fn lane(&self, _: &Room) -> Lane {
+            Lane::new("one at a time", 1)
+        }
+        fn load(&self, room: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
+            self.0.load(room, cx)
+        }
+    }
+    let rooms = pipeline().register(Narrow(painter.clone()));
+    let tasks: Vec<_> = (0..8)
+        .map(|id| rooms.request(Room { id, night: false }).start())
+        .collect();
+    for _ in 0..8 {
+        gate.wait();
+    }
+    for task in &tasks {
+        task.wait().unwrap();
+    }
+    let order: Vec<u32> = painter
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.0.id)
+        .collect();
+    assert_eq!(order, (0..8).collect::<Vec<_>>());
 }
 
 #[test]
@@ -994,7 +1032,7 @@ fn an_executor_runs_loads_when_it_chooses() {
     for work in works {
         work();
     }
-    // The newest first; the dropped one skipped.
+    // In the order asked for; the dropped one skipped.
     let seen: Vec<u32> = painter
         .seen
         .lock()
@@ -1002,6 +1040,6 @@ fn an_executor_runs_loads_when_it_chooses() {
         .iter()
         .map(|s| s.0.id)
         .collect();
-    assert_eq!(seen, [3, 1]);
+    assert_eq!(seen, [1, 3]);
     assert!(tasks.iter().all(|task| task.outcome().is_some()));
 }

@@ -32,7 +32,7 @@ cx.spawn(async move |_| {
 .detach();
 ```
 
-Each call to the executor runs one load: the lane's newest load of the
+Each call to the executor runs one load: the lane's oldest load of the
 highest priority at the time it runs, so a load that nobody waits for any
 more is skipped. Without an executor, a build without threads runs each
 load as soon as it's asked for. Don't call `Task::wait` on the

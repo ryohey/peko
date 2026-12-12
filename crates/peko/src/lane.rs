@@ -1,5 +1,6 @@
 //! Lanes: named groups of threads that run loads, the most urgent first.
 
+use std::cmp::Reverse;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Lane: a named group of `width` threads that loads run on.
@@ -32,7 +33,7 @@ impl Lane {
     }
 }
 
-/// Priority: within a lane, higher priority first, then the newest.
+/// Priority: within a lane, higher priority first, then the oldest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Priority {
     Low,
@@ -147,10 +148,11 @@ impl LaneQueue {
     }
 }
 
-/// The most urgent work waiting: higher priority, then the newest.
+/// The most urgent work waiting: higher priority, then the oldest, so
+/// loads of one priority run in the order they were asked for.
 fn next(state: &mut QueueState) -> Option<Work> {
-    let next =
-        (0..state.waiting.len()).max_by_key(|&i| (state.waiting[i].0, state.waiting[i].1))?;
+    let next = (0..state.waiting.len())
+        .max_by_key(|&i| (state.waiting[i].0, Reverse(state.waiting[i].1)))?;
     Some(state.waiting.swap_remove(next).2)
 }
 

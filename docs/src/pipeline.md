@@ -83,7 +83,7 @@ request ─▶ memory cache ──hit──▶ done
      in flight for this key? ──yes──▶ join it
                │ no
                ▼
-          lane (priority, newest first)
+          lane (priority, then oldest first)
                │
      revision ─▶ disk cache ──hit──▶ decode ─▶ memory cache
                │ miss
@@ -96,7 +96,8 @@ request ─▶ memory cache ──hit──▶ done
 2. **Joining.** A load already in flight for the same key is joined, not
    started again.
 3. **Lane.** The load waits on its loader's lane. Higher priority goes
-   first, then the newest.
+   first, then the oldest, so loads of one priority run in the order
+   they were asked for.
 4. **Disk.** On the lane, the loader gives the source's revision, which
    is part of the disk key. A hit is decoded and kept in memory.
 5. **Load.** Otherwise the loader runs. Bytes it gives go through the

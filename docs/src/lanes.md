@@ -49,12 +49,15 @@ whatever their widths.
 ## Priority
 
 Within a lane, a load with higher `Priority` goes first: `High`, then
-`Normal`, then `Low`. Among loads of the same priority, the newest goes
-first.
+`Normal`, then `Low`. Among loads of the same priority, the oldest goes
+first, so they run in the order they were asked for.
 
-Newest first is what a scrolling list wants. The rows that just came on
-screen were asked for last, so they load before the rows asked for a
-moment ago, which may be off screen already.
+That is the order a grid or a list wants. A view draws its rows top to
+bottom and asks for their images in that order, so the images appear top
+to bottom too. Scrolling doesn't need newest first: the rows scrolled
+past drop their tasks, and their loads are skipped when their turn comes,
+so they don't hold up the rows on screen. See
+[Cancellation](cancellation.md).
 
 ```rust,ignore
 pipeline.request(url).priority(Priority::High).start()

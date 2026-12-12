@@ -115,7 +115,7 @@ use the same pipeline as the app.
    for any more is skipped before it starts, and a loader can stop once
    started by checking `LoadContext::is_cancelled`.
    Lanes are threads with a width; within a lane, higher priority first,
-   then the newest. Where threads don't start (the browser), a lane runs
+   then the oldest. Where threads don't start (the browser), a lane runs
    on an executor the app gives the pipeline, such as GPUI's.
 5. **The caches are swappable.** `MemoryCache` holds decoded images (moka,
    or `LruCache` in the browser, weighed by bytes); `DiskCache` is a
@@ -391,7 +391,7 @@ img(source)  ─▶ memory ──hit──▶ draw
         in flight for this key? ──yes──▶ join it
                   │ no
                   ▼
-             lane (priority, newest first)
+             lane (priority, then oldest first)
                   │
         revision ─▶ disk (processed) ─▶ disk (original) ─▶ load ─▶ process ─▶ store
                                                         │
@@ -410,9 +410,10 @@ img(source)  ─▶ memory ──hit──▶ draw
   screen for one frame while scrolling does not throw away a download, a
   decode or a render. In GPUI the task lives in the element's state,
   which GPUI drops when the element is not drawn.
-- **Priority, then the newest.** Within a lane, higher `Priority` first,
-  then the most recent request. While scrolling, the rows just shown load
-  before the ones already scrolled past.
+- **Priority, then the oldest.** Within a lane, higher `Priority` first,
+  then the earliest request, so a view's images arrive in the order it
+  drew them. While scrolling, the rows already scrolled past are dropped
+  and skipped, so they don't hold up the rows just shown.
 - **Prefetch.** `request.prefetch()` starts the load at low priority and
   detaches it, so it is cached without anyone waiting.
 
