@@ -6,7 +6,7 @@ A request is a value of its own type. Its fields say which image it is,
 and it's the cache key.
 
 ```rust,ignore
-use peko::Request;
+use peko::Source;
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ pub struct ArchivePicture {
     pub name: String,
 }
 
-impl Request for ArchivePicture {
+impl Source for ArchivePicture {
     const KIND: &'static str = "archive-picture";
 }
 ```
@@ -33,13 +33,13 @@ A loader is bound to a request type. It says where the source is, what
 its revision is now, and how to load it.
 
 ```rust,ignore
-use peko::{BoxError, Load, LoadContext, Loaded, Revision};
+use peko::{BoxError, Loader, LoadContext, Loaded, Revision};
 
 pub struct ArchivePictures {
     archives: SharedArchives,
 }
 
-impl Load<ArchivePicture> for ArchivePictures {
+impl Loader<ArchivePicture> for ArchivePictures {
     fn revision(&self, request: &ArchivePicture) -> Revision {
         Revision::file(&request.archive)
     }
@@ -68,7 +68,7 @@ as fields.
 
 ```rust,ignore
 let pipeline = Pipeline::builder()
-    .disk(FileDisk::new(cache_dir.join("peko"), 512 << 20))
+    .disk(FileCache::new(cache_dir.join("peko"), 512 << 20))
     .build();
 let pictures = pipeline.register(ArchivePictures { archives });
 ```
@@ -98,7 +98,7 @@ A thumbnail that prefers a picture the source already has, and renders one
 otherwise, is a request of its own whose load names the others.
 
 ```rust,ignore
-impl Load<RoomThumbnail> for Thumbnails {
+impl Loader<RoomThumbnail> for Thumbnails {
     fn disk_policy(&self, _: &RoomThumbnail) -> DiskPolicy {
         DiskPolicy::Skip
     }
@@ -127,7 +127,7 @@ or that shouldn't crowd out reading, a lane of its own.
 ```rust,ignore
 const RENDER: Lane = Lane::new("room-render", 1);
 
-impl Load<RoomRender> for Renders {
+impl Loader<RoomRender> for Renders {
     fn lane(&self, _: &RoomRender) -> Lane {
         RENDER
     }

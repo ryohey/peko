@@ -6,53 +6,63 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-/// A value that names one image. Its type picks the loader; its value is
-/// the cache key. `KIND` names its entries on disk: keep it when the type
-/// is renamed, change it (e.g. `"room/2"`) to make every image of the kind
-/// again. Serialization must be deterministic (no hash maps).
-pub trait Request: Clone + Eq + Hash + Serialize + Send + Sync + 'static {
+/// Source: a value that names one image.
+///
+/// Its type picks the [`Loader`]; its value is the cache key. A URL, a file
+/// path and a room in your app are each a source type. `KIND` names its
+/// entries on disk: keep it when the type is renamed, change it (e.g.
+/// `"room/2"`) to make every image of the kind again. Serialization must be
+/// deterministic (no hash maps).
+pub trait Source: Clone + Eq + Hash + Serialize + Send + Sync + 'static {
     const KIND: &'static str;
 }
 
-/// How images of request type `R` are made.
-pub trait Load<R: Request>: Send + Sync + 'static {
-    /// What the request's sources are now (their files' sizes and times, a
+/// Loader: makes the images of one source type.
+///
+/// Registered on a [`Pipeline`](crate::Pipeline) with
+/// [`register`](crate::Pipeline::register), which gives the typed handle
+/// [`Images`](crate::Images). It runs on its lane, never on the caller's
+/// thread.
+pub trait Loader<S: Source>: Send + Sync + 'static {
+    /// What the source's inputs are now (their files' sizes and times, a
     /// recipe's version). It is part of the disk key; an unknown revision
-    /// keeps the image in memory only. Runs on the request's lane.
-    fn revision(&self, request: &R) -> Revision {
-        let _ = request;
+    /// keeps the image in memory only. Runs on the source's lane.
+    fn revision(&self, source: &S) -> Revision {
+        let _ = source;
         Revision::unknown()
     }
 
-    /// The lane the request is loaded on.
-    fn lane(&self, request: &R) -> Lane {
-        let _ = request;
+    /// The lane the source is loaded on.
+    fn lane(&self, source: &S) -> Lane {
+        let _ = source;
         Lane::IO
     }
 
-    /// What is kept on disk for the request.
-    fn disk_policy(&self, request: &R) -> DiskPolicy {
-        let _ = request;
+    /// What is kept on disk for the source.
+    fn disk_policy(&self, source: &S) -> DiskPolicy {
+        let _ = source;
         DiskPolicy::Processed
     }
 
-    fn load(&self, request: &R, cx: &LoadContext) -> Result<Loaded, BoxError>;
+    /// Make the image: its pixels, its encoded bytes, or other sources to
+    /// try.
+    fn load(&self, source: &S, cx: &LoadContext) -> Result<Loaded, BoxError>;
 }
 
 /// The error a loader or codec gives: any error that can cross threads.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// What a load gives.
+/// Loaded: what a [`Loader`] gives.
 #[non_exhaustive]
 pub enum Loaded {
     Image(Image),
     /// Encoded bytes, decoded by the pipeline's decoders.
     Bytes(Vec<u8>),
-    /// Other requests to try in order; the first image wins.
+    /// Other sources to try in order; the first image wins.
     Alternatives(Vec<Alternative>),
 }
 
-/// What a load knows of the image wanted.
+/// LoadContext: what a load knows of the image wanted.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct LoadContext {
@@ -73,7 +83,7 @@ impl LoadContext {
     }
 }
 
-/// What is kept on disk for a request.
+/// DiskPolicy: what is kept on disk for a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DiskPolicy {
@@ -86,7 +96,7 @@ pub enum DiskPolicy {
     Skip,
 }
 
-/// The revision of a request's sources: part of its disk key.
+/// Revision: what a source's inputs are now, part of its disk key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Revision(Option<String>);
 
@@ -96,7 +106,7 @@ impl Revision {
         Self(None)
     }
 
-    /// The request's value says it all (an immutable URL, bytes by id).
+    /// The source's value says it all (an immutable URL, bytes by id).
     pub fn fixed() -> Self {
         Self(Some(String::new()))
     }
@@ -141,7 +151,7 @@ impl Revision {
     }
 }
 
-/// Another request a load falls back on, made by
+/// Alternative: another source a load falls back on, made by
 /// [`crate::Images::alternative`].
 pub struct Alternative(pub(crate) Box<dyn FnOnce(&[Step], Priority) -> Task + Send>);
 

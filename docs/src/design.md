@@ -49,10 +49,10 @@ they read. The app registers loaders once. Views pass values.
 
 | Kingfisher / SDWebImage / Nuke | peko |
 | --- | --- |
-| `Source`, `ImageRequest`, a URL | A typed `Request`, or a string or path |
-| Custom data providers | `impl Load<R>`, bound by type |
+| `Source`, `ImageRequest`, a URL | A typed `Source`, or a string or path |
+| Custom data providers | `impl Loader<S>`, bound by type |
 | Processors | `Step` values in the key, and `LoadContext::target` |
-| Memory cache and disk cache | `MemoryStorage` and `DiskStorage` |
+| Memory cache and disk cache | `MemoryCache` and `DiskCache` |
 | Original or processed on disk | `DiskPolicy::Original` and `DiskPolicy::Processed` |
 | Alternative sources | `Loaded::Alternatives`, and GPUI's `with_fallback` |
 | Download priority, prefetching | `Priority`, lanes, `prefetch` |

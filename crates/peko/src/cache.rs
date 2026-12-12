@@ -1,4 +1,4 @@
-//! Where images are kept: decoded in memory, as bytes on disk.
+//! Where images are kept: decoded in memory, encoded on disk.
 
 use crate::{CacheKey, DiskKey, Image};
 use std::collections::{BTreeMap, HashMap};
@@ -9,16 +9,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Decoded images by key.
-pub trait MemoryStorage: Send + Sync + 'static {
+/// MemoryCache: decoded images by [`CacheKey`], read on the caller's
+/// thread.
+///
+/// [`MokaCache`] is the default, and [`LruCache`] in the browser.
+pub trait MemoryCache: Send + Sync + 'static {
     fn get(&self, key: &CacheKey) -> Option<Arc<Image>>;
     fn put(&self, key: CacheKey, image: Arc<Image>);
     /// Drop the images whose keys `matches`.
     fn invalidate(&self, matches: Arc<dyn Fn(&CacheKey) -> bool + Send + Sync>);
 }
 
-/// Bytes by key.
-pub trait DiskStorage: Send + Sync + 'static {
+/// DiskCache: encoded images by [`DiskKey`], read and written on a lane.
+///
+/// [`FileCache`] keeps them in a folder.
+pub trait DiskCache: Send + Sync + 'static {
     fn get(&self, key: &DiskKey) -> io::Result<Option<Vec<u8>>>;
     fn put(&self, key: &DiskKey, bytes: &[u8]) -> io::Result<()>;
 }
@@ -28,13 +33,14 @@ fn weight(image: &Image) -> u64 {
     image.rgba().len().max(64) as u64
 }
 
-/// Memory storage in a Moka cache weighed by pixel bytes: the default,
-/// except in the browser, where Moka does not build.
+/// MokaCache: a [`MemoryCache`] in a Moka cache, weighed by pixel bytes.
+///
+/// The default, except in the browser, where Moka does not build.
 #[cfg(not(target_family = "wasm"))]
-pub struct MokaMemory(moka::sync::Cache<CacheKey, Arc<Image>>);
+pub struct MokaCache(moka::sync::Cache<CacheKey, Arc<Image>>);
 
 #[cfg(not(target_family = "wasm"))]
-impl MokaMemory {
+impl MokaCache {
     /// At most about `bytes` of pixels.
     pub fn new(bytes: u64) -> Self {
         Self(
@@ -48,7 +54,7 @@ impl MokaMemory {
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl MemoryStorage for MokaMemory {
+impl MemoryCache for MokaCache {
     fn get(&self, key: &CacheKey) -> Option<Arc<Image>> {
         self.0.get(key)
     }
@@ -65,11 +71,12 @@ impl MemoryStorage for MokaMemory {
     }
 }
 
-/// Memory storage under one lock, weighed by pixel bytes: past the limit
-/// the least recently used images go. The default in the browser; simpler
-/// than [`MokaMemory`]-style caches and fine for one UI thread and a few
+/// LruCache: a [`MemoryCache`] under one lock, weighed by pixel bytes.
+///
+/// Past the limit the least recently used images go. The default in the
+/// browser; simpler than [`MokaCache`] and fine for one UI thread and a few
 /// loads at once.
-pub struct LruMemory(Mutex<Lru>);
+pub struct LruCache(Mutex<Lru>);
 
 struct Lru {
     /// Each image and when it was last used.
@@ -81,7 +88,7 @@ struct Lru {
     clock: u64,
 }
 
-impl LruMemory {
+impl LruCache {
     /// At most about `bytes` of pixels.
     pub fn new(bytes: u64) -> Self {
         Self(Mutex::new(Lru {
@@ -98,7 +105,7 @@ impl LruMemory {
     }
 }
 
-impl MemoryStorage for LruMemory {
+impl MemoryCache for LruCache {
     fn get(&self, key: &CacheKey) -> Option<Arc<Image>> {
         let lru = &mut *self.lru();
         lru.clock += 1;
@@ -140,12 +147,14 @@ impl MemoryStorage for LruMemory {
     }
 }
 
-/// Files in a folder, one per key, named by the key's BLAKE3 hash. A file
+/// FileCache: a [`DiskCache`] of files in a folder.
+///
+/// One file per key, named by the key's BLAKE3 hash. A file
 /// is `PEKO_DS1`, the key's length (u32 little-endian) and text, then the
 /// bytes; it is written whole under a temporary name and renamed into
 /// place. A read marks the file used; past the size limit the least
 /// recently used go.
-pub struct FileDisk {
+pub struct FileCache {
     dir: PathBuf,
     limit: u64,
     /// The files' total size, counted at the first write.
@@ -156,7 +165,7 @@ const MAGIC: &[u8; 8] = b"PEKO_DS1";
 /// Temporary files left by a writer that stopped are swept after this long.
 const ABANDONED: Duration = Duration::from_secs(600);
 
-impl FileDisk {
+impl FileCache {
     /// Files in `dir` (made at the first write), at most `limit` bytes.
     pub fn new(dir: impl Into<PathBuf>, limit: u64) -> Self {
         Self {
@@ -238,7 +247,7 @@ impl FileDisk {
     }
 }
 
-impl DiskStorage for FileDisk {
+impl DiskCache for FileCache {
     fn get(&self, key: &DiskKey) -> io::Result<Option<Vec<u8>>> {
         let path = self.path(key);
         let mut file = match File::open(&path) {
@@ -303,10 +312,10 @@ fn stored_data<'a>(bytes: &'a [u8], key: &DiskKey) -> Option<&'a [u8]> {
     (text == key.as_str().as_bytes()).then(|| &rest[4 + length..])
 }
 
-impl std::fmt::Debug for LruMemory {
+impl std::fmt::Debug for LruCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let lru = self.lru();
-        f.debug_struct("LruMemory")
+        f.debug_struct("LruCache")
             .field("entries", &lru.images.len())
             .field("bytes", &lru.bytes)
             .field("limit", &lru.limit)
@@ -315,18 +324,18 @@ impl std::fmt::Debug for LruMemory {
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl std::fmt::Debug for MokaMemory {
+impl std::fmt::Debug for MokaCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MokaMemory")
+        f.debug_struct("MokaCache")
             .field("entries", &self.0.entry_count())
             .field("bytes", &self.0.weighted_size())
             .finish()
     }
 }
 
-impl std::fmt::Debug for FileDisk {
+impl std::fmt::Debug for FileCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileDisk")
+        f.debug_struct("FileCache")
             .field("dir", &self.dir)
             .field("limit", &self.limit)
             .finish_non_exhaustive()

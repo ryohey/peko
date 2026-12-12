@@ -30,7 +30,7 @@ Give every image an `.id(..)`. See [In GPUI](gpui.md) for why. To ask for
 a size, use `img_with`:
 
 ```rust,ignore
-peko_gpui::img_with(url, |ask| ask.resize(Resize::cover(96, 96))).id(("avatar", i))
+peko_gpui::img_with(url, |request| request.resize(Resize::cover(96, 96))).id(("avatar", i))
 ```
 
 ## Without GPUI
@@ -55,12 +55,12 @@ A string becomes a `Url` request and a path becomes a `FilePath`.
 ### Resize and cache on disk
 
 ```rust,no_run
-use peko::{FileDisk, Pipeline, Resize};
+use peko::{FileCache, Pipeline, Resize};
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline = Pipeline::builder()
-        .disk(FileDisk::new(PathBuf::from("image-cache"), 512 << 20))
+        .disk(FileCache::new(PathBuf::from("image-cache"), 512 << 20))
         .build();
 
     let image = pipeline

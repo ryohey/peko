@@ -12,10 +12,10 @@ the library. `peko_gpui::img` works the same way in GPUI.
 | `placeholder` (a smaller image) | `.with_loading(move \|\| img(thumb.clone()).into_any_element())` |
 | `onError`, a fallback view | `.with_fallback(..)` (GPUI's own) |
 | `recyclingKey` | `.id(..)`, unique among siblings |
-| `cachePolicy="memory-disk"` | a pipeline built with `.disk(FileDisk::new(..))` |
+| `cachePolicy="memory-disk"` | a pipeline built with `.disk(FileCache::new(..))` |
 | `cachePolicy="memory"` | a pipeline without a disk, as `Pipeline::new()` is |
 | `Image.prefetch(urls)` | `pipeline.request(url).prefetch()` for each URL |
-| `priority="high"` | `img_with(url, \|ask\| ask.priority(Priority::High))` |
+| `priority="high"` | `img_with(url, \|request\| request.priority(Priority::High))` |
 | `useImage(source)` | `pipeline.request(source).start()`, then await the `Task` |
 
 Get the pipeline anywhere in the app with `peko_gpui::pipeline(cx)`, for

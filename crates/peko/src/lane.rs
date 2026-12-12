@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Condvar, Mutex};
 
-/// A named group of `width` threads. A load runs on its loader's lane: a
+/// Lane: a named group of `width` threads that loads run on.
+///
+/// A load runs on its loader's lane: a
 /// renderer that owns one GPU context takes a lane of width 1 and can keep
 /// it in a `thread_local`. A pipeline given an executor
 /// ([`PipelineBuilder::executor`](crate::PipelineBuilder::executor)) starts
@@ -30,7 +32,7 @@ impl Lane {
     }
 }
 
-/// Within a lane, higher priority first, then the newest.
+/// Priority: within a lane, higher priority first, then the newest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Priority {
     Low,

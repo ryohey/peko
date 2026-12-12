@@ -3,21 +3,21 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestAppContext, div,
     px,
 };
-use peko::{BoxError, Load, LoadContext, Loaded, Request, Resize};
+use peko::{BoxError, LoadContext, Loaded, Loader, Resize, Source};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 struct Swatch(u8);
 
-impl Request for Swatch {
+impl Source for Swatch {
     const KIND: &'static str = "test/swatch";
 }
 
 #[derive(Clone, Default)]
 struct Swatches(Arc<AtomicUsize>);
 
-impl Load<Swatch> for Swatches {
+impl Loader<Swatch> for Swatches {
     fn load(&self, swatch: &Swatch, _: &LoadContext) -> Result<Loaded, BoxError> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let pixels = (0..16 * 8).flat_map(|_| [swatch.0, 0, 0, 255]).collect();
@@ -31,7 +31,9 @@ impl Render for Board {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .child(img(Swatch(1)).size(px(16.)))
-            .child(img_with(Swatch(2), |ask| ask.resize(Resize::contain(4, 4))).size(px(16.)))
+            .child(
+                img_with(Swatch(2), |request| request.resize(Resize::contain(4, 4))).size(px(16.)),
+            )
             // The same image twice loads once.
             .child(img(Swatch(1)).size(px(8.)))
     }
@@ -72,7 +74,7 @@ struct Endless {
     cancelled: Arc<AtomicUsize>,
 }
 
-impl Load<Swatch> for Endless {
+impl Loader<Swatch> for Endless {
     fn load(&self, _: &Swatch, cx: &LoadContext) -> Result<Loaded, BoxError> {
         self.entered.fetch_add(1, Ordering::SeqCst);
         for _ in 0..2000 {

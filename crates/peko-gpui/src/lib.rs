@@ -1,5 +1,5 @@
-//! peko's images in gpui. [`img`] takes a request (a typed one, a URL
-//! string or a path) and returns gpui's own `Img`, so sizing, fit, loading
+//! peko's images in GPUI. [`img`] takes a source (a type of your own, a
+//! URL string or a path) and returns gpui's own `Img`, so sizing, fit, loading
 //! and fallback views are written as with `gpui::img`:
 //!
 //! ```ignore
@@ -22,12 +22,12 @@
 //! in a frame (scrolled out of a list, its view closed or showing another
 //! image) lets go of the load, and a load no element and no other task
 //! waits for is cancelled. To keep loading what is off screen, prefetch it
-//! with [`peko::Ask::prefetch`].
+//! with [`peko::Request::prefetch`].
 
 use gpui::{
     App, ElementId, EntityId, Global, ImageCacheError, ImageSource, Img, RenderImage, Window,
 };
-use peko::{Ask, Image, IntoRequest, Pipeline, Task};
+use peko::{Image, IntoSource, Pipeline, Request, Task};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -91,38 +91,38 @@ pub fn pipeline(cx: &App) -> Option<Pipeline> {
     cx.try_global::<Peko>().map(|peko| peko.pipeline.clone())
 }
 
-/// The image of `request` as gpui's `Img`.
-pub fn img(request: impl IntoRequest) -> Img {
-    img_with(request, |ask| ask)
+/// The image `source` names, as gpui's `Img`.
+pub fn img(source: impl IntoSource) -> Img {
+    img_with(source, |request| request)
 }
 
 /// [`img`] with the request's processing and priority chosen, e.g.
-/// `img_with(room, |ask| ask.resize(Resize::cover(192, 128)))`.
-pub fn img_with<I: IntoRequest>(
-    request: I,
-    configure: impl Fn(Ask<I::Request>) -> Ask<I::Request> + 'static,
+/// `img_with(room, |request| request.resize(Resize::cover(192, 128)))`.
+pub fn img_with<I: IntoSource>(
+    source: I,
+    configure: impl Fn(Request<I::Source>) -> Request<I::Source> + 'static,
 ) -> Img {
-    let request = request.into_request();
+    let source = source.into_source();
     gpui::img(ImageSource::Custom(Arc::new(move |window, cx| {
         let Some(peko) = cx.try_global::<Peko>() else {
             return Some(Err(error("peko_gpui::init was not called")));
         };
-        let ask = configure(peko.pipeline.request(request.clone()));
-        show(ask, window, cx)
+        let request = configure(peko.pipeline.request(source.clone()));
+        show(request, window, cx)
     })))
 }
 
-/// The drawn image of `ask`, or None while it loads.
-fn show<R: peko::Request>(
-    ask: Ask<R>,
+/// The drawn image of `request`, or None while it loads.
+fn show<S: peko::Source>(
+    request: Request<S>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-    let key = ask.key();
+    let key = request.key();
     if let Some(image) = cx.global_mut::<Peko>().shown.get(&key) {
         return Some(Ok(image));
     }
-    match ask.cached() {
+    match request.cached() {
         Some(Ok(image)) => {
             let image = render_image(&image);
             let evicted = cx.global_mut::<Peko>().shown.insert(key, image.clone());
@@ -142,7 +142,10 @@ fn show<R: peko::Request>(
     let id = ElementId::NamedInteger("peko".into(), hasher.finish());
     window.with_global_id(id, |id, window| {
         window.with_element_state(id, |loading: Option<Loading>, _| {
-            ((), loading.unwrap_or_else(|| Loading::start(ask, view, cx)))
+            (
+                (),
+                loading.unwrap_or_else(|| Loading::start(request, view, cx)),
+            )
         });
     });
     None
@@ -154,10 +157,10 @@ struct Loading {
 }
 
 impl Loading {
-    /// Start `ask` and redraw `view` when it is done; a cancelled load
+    /// Start `request` and redraw `view` when it is done; a cancelled load
     /// redraws nothing.
-    fn start<R: peko::Request>(ask: Ask<R>, view: EntityId, cx: &mut App) -> Self {
-        let task = ask.start();
+    fn start<S: peko::Source>(request: Request<S>, view: EntityId, cx: &mut App) -> Self {
+        let task = request.start();
         let (done, finished) = futures_channel::oneshot::channel();
         task.on_done(move |_| {
             done.send(()).ok();

@@ -1,7 +1,7 @@
-//! Requests most apps need: files, bytes in hand and (with the `http`
-//! feature) URLs.
+//! Sources most apps need: files, bytes in hand and (with the `http`
+//! feature) URLs, with their loaders.
 
-use crate::{BoxError, Load, LoadContext, Loaded, Request, Revision};
+use crate::{BoxError, LoadContext, Loaded, Loader, Revision, Source};
 use serde::{Serialize, Serializer};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct FilePath(pub PathBuf);
 
-impl Request for FilePath {
+impl Source for FilePath {
     const KIND: &'static str = "peko/file";
 }
 
@@ -19,13 +19,13 @@ impl Request for FilePath {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FileLoader;
 
-impl Load<FilePath> for FileLoader {
-    fn revision(&self, request: &FilePath) -> Revision {
-        Revision::file(&request.0)
+impl Loader<FilePath> for FileLoader {
+    fn revision(&self, path: &FilePath) -> Revision {
+        Revision::file(&path.0)
     }
 
-    fn load(&self, request: &FilePath, _: &LoadContext) -> Result<Loaded, BoxError> {
-        Ok(Loaded::Bytes(std::fs::read(&request.0)?))
+    fn load(&self, path: &FilePath, _: &LoadContext) -> Result<Loaded, BoxError> {
+        Ok(Loaded::Bytes(std::fs::read(&path.0)?))
     }
 }
 
@@ -56,7 +56,7 @@ impl Serialize for Bytes {
     }
 }
 
-impl Request for Bytes {
+impl Source for Bytes {
     const KIND: &'static str = "peko/bytes";
 }
 
@@ -64,13 +64,13 @@ impl Request for Bytes {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BytesLoader;
 
-impl Load<Bytes> for BytesLoader {
+impl Loader<Bytes> for BytesLoader {
     fn revision(&self, _: &Bytes) -> Revision {
         Revision::fixed()
     }
 
-    fn load(&self, request: &Bytes, _: &LoadContext) -> Result<Loaded, BoxError> {
-        Ok(Loaded::Bytes(request.data.to_vec()))
+    fn load(&self, bytes: &Bytes, _: &LoadContext) -> Result<Loaded, BoxError> {
+        Ok(Loaded::Bytes(bytes.data.to_vec()))
     }
 }
 
@@ -80,47 +80,48 @@ impl Load<Bytes> for BytesLoader {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Url(pub String);
 
-impl Request for Url {
+impl Source for Url {
     const KIND: &'static str = "peko/url";
 }
 
-/// What can be asked for: any request, a URL string, a file path.
-pub trait IntoRequest {
-    type Request: Request;
-    fn into_request(self) -> Self::Request;
+/// What a request can be made from: any [`Source`], a URL string, a file
+/// path.
+pub trait IntoSource {
+    type Source: Source;
+    fn into_source(self) -> Self::Source;
 }
 
-impl<R: Request> IntoRequest for R {
-    type Request = R;
-    fn into_request(self) -> R {
+impl<S: Source> IntoSource for S {
+    type Source = S;
+    fn into_source(self) -> S {
         self
     }
 }
 
-impl IntoRequest for &str {
-    type Request = Url;
-    fn into_request(self) -> Url {
+impl IntoSource for &str {
+    type Source = Url;
+    fn into_source(self) -> Url {
         Url(self.to_owned())
     }
 }
 
-impl IntoRequest for String {
-    type Request = Url;
-    fn into_request(self) -> Url {
+impl IntoSource for String {
+    type Source = Url;
+    fn into_source(self) -> Url {
         Url(self)
     }
 }
 
-impl IntoRequest for PathBuf {
-    type Request = FilePath;
-    fn into_request(self) -> FilePath {
+impl IntoSource for PathBuf {
+    type Source = FilePath;
+    fn into_source(self) -> FilePath {
         FilePath(self)
     }
 }
 
-impl IntoRequest for &std::path::Path {
-    type Request = FilePath;
-    fn into_request(self) -> FilePath {
+impl IntoSource for &std::path::Path {
+    type Source = FilePath;
+    fn into_source(self) -> FilePath {
         FilePath(self.to_path_buf())
     }
 }
@@ -149,7 +150,7 @@ impl UrlLoader {
 }
 
 #[cfg(feature = "http")]
-impl Load<Url> for UrlLoader {
+impl Loader<Url> for UrlLoader {
     fn lane(&self, _: &Url) -> crate::Lane {
         crate::Lane::new("http", 4)
     }
@@ -164,11 +165,11 @@ impl Load<Url> for UrlLoader {
 
     /// Reads the body in chunks of 64 KiB, stopping when the load is
     /// cancelled; at most 10 MiB, as `ureq` reads by default.
-    fn load(&self, request: &Url, cx: &LoadContext) -> Result<Loaded, BoxError> {
+    fn load(&self, url: &Url, cx: &LoadContext) -> Result<Loaded, BoxError> {
         use std::io::Read;
 
         const LIMIT: u64 = 10 << 20;
-        let mut response = self.0.get(&request.0).call()?;
+        let mut response = self.0.get(&url.0).call()?;
         if !response.status().is_success() {
             return Err(format!("HTTP status {}", response.status()).into());
         }

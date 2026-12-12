@@ -2,13 +2,13 @@
 
 use crate::{BoxError, Image};
 
-/// Reads one format.
+/// Decoder: turns the bytes of one format into an [`Image`].
 pub trait Decoder: Send + Sync + 'static {
     /// None when `bytes` are not this decoder's format.
     fn decode(&self, bytes: &[u8]) -> Option<Result<Image, BoxError>>;
 }
 
-/// Writes images stored on disk.
+/// Encoder: the format images are written in on disk.
 pub trait Encoder: Send + Sync + 'static {
     fn encode(&self, image: &Image) -> Result<Vec<u8>, BoxError>;
 }

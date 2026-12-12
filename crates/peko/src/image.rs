@@ -1,4 +1,4 @@
-/// An RGBA8 image (sRGB, straight alpha), top row first.
+/// Image: decoded RGBA8 pixels (sRGB, straight alpha), top row first.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     width: u32,

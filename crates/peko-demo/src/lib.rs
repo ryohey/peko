@@ -18,7 +18,7 @@ use gpui::{
     App, AppContext, Bounds, Context, ObjectFit, Render, SharedString, StyledImage, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
-use peko::{BoxError, Load, LoadContext, Loaded, Pipeline, Request, Resize, Revision};
+use peko::{BoxError, LoadContext, Loaded, Loader, Pipeline, Resize, Revision, Source};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -51,7 +51,7 @@ struct Tile {
     index: usize,
 }
 
-impl Request for Tile {
+impl Source for Tile {
     const KIND: &'static str = "demo-tile";
 }
 
@@ -60,7 +60,7 @@ struct Tiles {
     stats: Arc<Stats>,
 }
 
-impl Load<Tile> for Tiles {
+impl Loader<Tile> for Tiles {
     fn revision(&self, _: &Tile) -> Revision {
         Revision::fixed()
     }
@@ -187,8 +187,8 @@ fn tile(index: usize) -> impl IntoElement {
         .overflow_hidden()
         .bg(rgb(0x24242c))
         .child(
-            peko_gpui::img_with(Tile { index }, move |ask| {
-                ask.resize(Resize::cover(side, side))
+            peko_gpui::img_with(Tile { index }, move |request| {
+                request.resize(Resize::cover(side, side))
             })
             .id(index)
             .size_full()

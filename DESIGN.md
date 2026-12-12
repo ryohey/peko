@@ -93,7 +93,7 @@ use the same pipeline as the app.
 1. **Requests are types.** A request is a value that names an image:
    `Clone + Eq + Hash + Serialize + Send + Sync + 'static`, with a stable
    `KIND` naming its disk entries. Code never builds or parses key strings.
-2. **Loaders are bound by type.** `impl Load<R> for MyLoader` gives the
+2. **Loaders are bound by type.** `impl Loader<S> for MyLoader` gives the
    request's revision (what its source files are now), its lane and how to
    load it. A load returns pixels, encoded bytes, or other requests to try in
    order (`Loaded::Alternatives`), each of its own kind. The pipeline keeps
@@ -109,8 +109,8 @@ use the same pipeline as the app.
    Lanes are threads with a width; within a lane, higher priority first,
    then the newest. Where threads don't start (the browser), a lane runs
    on an executor the app gives the pipeline, such as GPUI's.
-5. **Storage is swappable.** `MemoryStorage` holds decoded images (moka,
-   or `LruMemory` in the browser, weighed by bytes); `DiskStorage` is a
+5. **Storage is swappable.** `MemoryCache` holds decoded images (moka,
+   or `LruCache` in the browser, weighed by bytes); `DiskCache` is a
    box of bytes per key (one file per
    key named by its BLAKE3 hash, the key's text in the file's header,
    written by renaming a whole temporary file, least recently used out past
@@ -183,7 +183,7 @@ cargo run -p peko --features http --example load_url -- "$IMAGE_URL"
 
 In GPUI, initialize with this pipeline and pass the URL to
 `peko_gpui::img(url).id("photo")`. The pipeline shares the download for
-the same request and keeps the decoded image in memory. If you configure `FileDisk`, it also
+the same request and keeps the decoded image in memory. If you configure `FileCache`, it also
 keeps the original bytes. Use a versioned URL when an image changes.
 
 ### Load a local file
@@ -191,12 +191,12 @@ keeps the original bytes. Use a versioned URL when an image changes.
 Load a local PNG with the default memory cache and an optional disk cache.
 
 ```rust,no_run
-use peko::{FileDisk, Pipeline, Resize};
+use peko::{FileCache, Pipeline, Resize};
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline = Pipeline::builder()
-        .disk(FileDisk::new(PathBuf::from("image-cache"), 512 << 20))
+        .disk(FileCache::new(PathBuf::from("image-cache"), 512 << 20))
         .build();
 
     let image = pipeline
@@ -216,7 +216,7 @@ peko_gpui::img(Path::new("photo.png")).id("photo").size(px(64.))
 ```
 
 `peko_gpui::img` returns gpui's own `Img`, so fit, rounding, loading and
-fallback views stay gpui's. It takes requests (`IntoRequest`), not gpui's
+fallback views stay gpui's. It takes requests (`IntoSource`), not gpui's
 embedded assets or decoded images, which need no cache. A request type with
 no loader registered fails with an error naming its kind.
 
@@ -228,7 +228,7 @@ alternatives (`images.alternative(request)`) and for invalidation.
 A picture stored inside an archive, read through a shared reader:
 
 ```rust,ignore
-use peko::{BoxError, Lane, Load, LoadContext, Loaded, Request, Revision};
+use peko::{BoxError, Lane, Loader, LoadContext, Loaded, Source, Revision};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -239,7 +239,7 @@ pub struct ArchivePicture {
     pub name: String,
 }
 
-impl Request for ArchivePicture {
+impl Source for ArchivePicture {
     const KIND: &'static str = "archive-picture";
 }
 
@@ -247,7 +247,7 @@ pub struct ArchivePictures {
     archives: SharedArchives, // opened archives, kept and shared
 }
 
-impl Load<ArchivePicture> for ArchivePictures {
+impl Loader<ArchivePicture> for ArchivePictures {
     fn revision(&self, request: &ArchivePicture) -> Revision {
         Revision::file(&request.archive)
     }
@@ -264,8 +264,8 @@ Registered once where the app is set up:
 
 ```rust,ignore
 let pipeline = Pipeline::builder()
-    .memory(MokaMemory::new(256 << 20))
-    .disk(FileDisk::new(cache_dir.join("peko"), 512 << 20))
+    .memory(MokaCache::new(256 << 20))
+    .disk(FileCache::new(cache_dir.join("peko"), 512 << 20))
     .build();
 let pictures = pipeline.register(ArchivePictures { archives });
 ```
@@ -281,7 +281,7 @@ pub struct RoomThumbnail {
     pub room: RoomId,
 }
 
-impl Request for RoomThumbnail {
+impl Source for RoomThumbnail {
     const KIND: &'static str = "room-thumbnail";
 }
 
@@ -290,7 +290,7 @@ pub struct Thumbnails {
     renders: Images<RoomRender>,
 }
 
-impl Load<RoomThumbnail> for Thumbnails {
+impl Loader<RoomThumbnail> for Thumbnails {
     /// The picture or render it comes to is kept on disk as itself.
     fn disk_policy(&self, _: &RoomThumbnail) -> DiskPolicy {
         DiskPolicy::Skip
@@ -318,7 +318,7 @@ also stored under the outer key, so the next launch skips the choice.
 ```rust,ignore
 const RENDER: Lane = Lane::new("room-render", 1);
 
-impl Load<RoomRender> for Renders {
+impl Loader<RoomRender> for Renders {
     fn lane(&self, _: &RoomRender) -> Lane {
         RENDER
     }
@@ -390,7 +390,7 @@ img(request) ─▶ memory ──hit──▶ draw
                                                         └─ alternatives: each a request of its own
 ```
 
-- **Memory first, on the caller's thread.** `Ask::cached` reads memory
+- **Memory first, on the caller's thread.** `Request::cached` reads memory
   only; a frame never touches the disk.
 - **One load per key.** A second request for a key in flight joins the
   first load's `Task`.
@@ -426,7 +426,7 @@ failures of the requests that match.
 
 ## Disk storage
 
-`FileDisk` keeps one file per key in a folder:
+`FileCache` keeps one file per key in a folder:
 
 - named by the first 32 hex digits of the key's BLAKE3 hash, `.peko`;
 - starting with `PEKO_DS1`, the key's length and text, then the bytes, so a
@@ -453,7 +453,7 @@ in front).
 app's own HTTP client; its bytes are kept on disk), `FilePath` (revision:
 size and modification time), `Bytes` (an id and encoded bytes).
 
-`IntoRequest` lets a string stand for a `Url` and a path for a
+`IntoSource` lets a string stand for a `Url` and a path for a
 `FilePath`: `img("https://example.com/a.png")`, `img(Path::new("a.png"))`.
 Their kinds are `peko/url`, `peko/file` and `peko/bytes`.
 
@@ -476,7 +476,7 @@ peko_gpui::init(cx, pipeline);
 
 img(RoomThumbnail { room }).id(("room", i)).size(px(64.))
 img("https://example.com/a.png").id("avatar")
-peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile", i))
+peko_gpui::img_with(room, |request| request.resize(Resize::cover(192, 128))).id(("tile", i))
 ```
 
 - **gpui's own `Img`.** Sizing, `object_fit`, rounding, `with_loading`
@@ -498,10 +498,10 @@ peko_gpui::img_with(room, |ask| ask.resize(Resize::cover(192, 128))).id(("tile",
 
 | Kingfisher / SDWebImage / Nuke | peko |
 |---|---|
-| `Source`, `ImageRequest`, a URL | a typed `Request`; strings and paths through `IntoRequest` |
-| custom data providers | `impl Load<R>`, bound by type |
+| `Source`, `ImageRequest`, a URL | a typed `Source`; strings and paths through `IntoSource` |
+| custom data providers | `impl Loader<S>`, bound by type |
 | processors (`DownsamplingImageProcessor`, `ImageProcessing`) | `Step` values in the key; `LoadContext::target` for the source |
-| memory cache + disk cache | `MemoryStorage` (moka) + `DiskStorage` (`FileDisk`) |
+| memory cache + disk cache | `MemoryCache` (moka) + `DiskCache` (`FileCache`) |
 | original vs processed on disk | `DiskPolicy::Original` / `DiskPolicy::Processed` |
 | a placeholder image, alternative sources | `Loaded::Alternatives`; gpui's `with_loading` / `with_fallback` |
 | download priority, prefetchers | `Priority`, lanes, `prefetch` |

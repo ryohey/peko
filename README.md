@@ -41,7 +41,7 @@ img("https://example.com/cover.png")
 To ask for a size or a priority, use `img_with`:
 
 ```rust,ignore
-peko_gpui::img_with(url, |ask| ask.resize(Resize::cover(96, 96))).id(("avatar", i))
+peko_gpui::img_with(url, |request| request.resize(Resize::cover(96, 96))).id(("avatar", i))
 ```
 
 To show images of your app's own, such as a picture inside an archive,

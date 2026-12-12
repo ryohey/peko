@@ -4,16 +4,16 @@ use crate::pipeline::Shared;
 use crate::process::apply;
 use crate::task::Job;
 use crate::{
-    Alternative, CacheKey, DiskKey, DiskPolicy, Error, Image, Load, LoadContext, Loaded, Outcome,
-    Priority, Request, Step,
+    Alternative, CacheKey, DiskKey, DiskPolicy, Error, Image, LoadContext, Loaded, Loader, Outcome,
+    Priority, Source, Step,
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-pub(crate) struct Run<R: Request> {
+pub(crate) struct Run<S: Source> {
     pub(crate) shared: Arc<Shared>,
-    pub(crate) loader: Arc<dyn Load<R>>,
-    pub(crate) request: R,
+    pub(crate) loader: Arc<dyn Loader<S>>,
+    pub(crate) source: S,
     pub(crate) steps: Arc<[Step]>,
     pub(crate) priority: Priority,
     pub(crate) key: CacheKey,
@@ -23,13 +23,13 @@ pub(crate) struct Run<R: Request> {
 /// What a load came to.
 enum Produced {
     Image(Image),
-    /// Other requests to try, and where the winner is stored for this one.
+    /// Other sources to try, and where the winner is stored for this one.
     Alternatives(Vec<Alternative>, Option<DiskKey>),
     /// Nobody waits any more; the flight is gone.
     Cancelled,
 }
 
-impl<R: Request> Run<R> {
+impl<S: Source> Run<S> {
     pub(crate) fn run(self) {
         let finish = Finish {
             shared: self.shared.clone(),
@@ -49,7 +49,7 @@ impl<R: Request> Run<R> {
                 store,
                 Vec::new(),
             ),
-            Err(message) => finish.complete(Err(Arc::new(Error::new(R::KIND, message)))),
+            Err(message) => finish.complete(Err(Arc::new(Error::new(S::KIND, message)))),
         }
     }
 
@@ -61,9 +61,9 @@ impl<R: Request> Run<R> {
     }
 
     fn produce(&self) -> Result<Produced, String> {
-        let revision = self.loader.revision(&self.request);
+        let revision = self.loader.revision(&self.source);
         let policy = match self.shared.disk {
-            Some(_) => self.loader.disk_policy(&self.request),
+            Some(_) => self.loader.disk_policy(&self.source),
             None => DiskPolicy::Skip,
         };
         let processed = (policy == DiskPolicy::Processed)
@@ -84,7 +84,7 @@ impl<R: Request> Run<R> {
         };
         // What a loader gives is finished and cached even if nobody waits
         // any more; a loader that saw the cancel failed for it.
-        let loaded = match self.loader.load(&self.request, &cx) {
+        let loaded = match self.loader.load(&self.source, &cx) {
             Err(_) if self.cancelled() => return Ok(Produced::Cancelled),
             loaded => loaded,
         };
@@ -183,7 +183,7 @@ impl Finish {
                 true => "no alternatives".to_owned(),
                 false => errors.join("; "),
             };
-            let error = Error::new(self.key.request_kind(), message);
+            let error = Error::new(self.key.source_kind(), message);
             return self.complete(Err(Arc::new(error)));
         };
         let task = (alternative.0)(&steps, priority);

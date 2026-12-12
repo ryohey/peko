@@ -6,22 +6,23 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// One step of processing an image after it's decoded. A request's steps
-/// run in order, each on the image the step before made, and they are part
+/// Step: one step of processing an image after it's decoded.
+///
+/// A request's steps run in order, each on the image the step before made, and they are part
 /// of the image's key in memory and on disk.
 #[derive(Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Step {
     /// Scale to a size; see [`Resize`].
     Resize(Resize),
-    /// Processing of your own; see [`Process`].
+    /// A [`Processor`] of your own.
     Custom(Custom),
 }
 
 impl Step {
-    /// A step that runs `process`.
-    pub fn custom(process: impl Process) -> Self {
-        Step::Custom(Custom(Arc::new(process)))
+    /// A step that runs `processor`.
+    pub fn custom(processor: impl Processor) -> Self {
+        Step::Custom(Custom(Arc::new(processor)))
     }
 
     /// A step that runs `process`, named `id` in cache keys. Give each
@@ -31,7 +32,7 @@ impl Step {
         id: impl Into<String>,
         process: impl Fn(Image) -> Image + Send + Sync + 'static,
     ) -> Self {
-        Self::custom(FnProcess {
+        Self::custom(FnProcessor {
             id: id.into(),
             process,
         })
@@ -75,15 +76,18 @@ impl Serialize for Step {
     }
 }
 
-/// Processing of your own, such as rounding corners, a blur, or a filter.
+/// Processor: processing of your own, such as rounding corners, a blur, or
+/// a filter.
+///
+/// Add one to a request with [`Request::process`](crate::Request::process).
 ///
 /// ```
-/// use peko::{Image, Process};
+/// use peko::{Image, Processor};
 ///
 /// /// Gray, by the average of red, green and blue.
 /// struct Grayscale;
 ///
-/// impl Process for Grayscale {
+/// impl Processor for Grayscale {
 ///     fn id(&self) -> &str {
 ///         "grayscale"
 ///     }
@@ -99,20 +103,21 @@ impl Serialize for Step {
 ///     }
 /// }
 /// ```
-pub trait Process: Send + Sync + 'static {
+pub trait Processor: Send + Sync + 'static {
     /// Names this processing and its settings in cache keys. Two steps
     /// with the same id are taken to make the same image, so put each
     /// setting in it, such as `"blur/4"`. Change it when the output
     /// changes, and the images made before are made again.
     fn id(&self) -> &str;
 
-    /// Makes the processed image. It runs on the request's lane.
+    /// Makes the processed image. It runs on the lane of the source's
+    /// loader, never on the caller's thread.
     fn process(&self, image: Image) -> Image;
 }
 
-/// A [`Process`] in a [`Step`], compared and hashed by its id.
+/// A [`Processor`] in a [`Step`], compared and hashed by its id.
 #[derive(Clone)]
-pub struct Custom(Arc<dyn Process>);
+pub struct Custom(Arc<dyn Processor>);
 
 impl Custom {
     /// The id of the processing.
@@ -141,12 +146,12 @@ impl Hash for Custom {
     }
 }
 
-struct FnProcess<F> {
+struct FnProcessor<F> {
     id: String,
     process: F,
 }
 
-impl<F: Fn(Image) -> Image + Send + Sync + 'static> Process for FnProcess<F> {
+impl<F: Fn(Image) -> Image + Send + Sync + 'static> Processor for FnProcessor<F> {
     fn id(&self) -> &str {
         &self.id
     }
@@ -156,7 +161,7 @@ impl<F: Fn(Image) -> Image + Send + Sync + 'static> Process for FnProcess<F> {
     }
 }
 
-/// How an image meets the size of a [`Resize`].
+/// Fit: how an image meets the size of a [`Resize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[non_exhaustive]
 pub enum Fit {
@@ -166,7 +171,7 @@ pub enum Fit {
     Cover,
 }
 
-/// Scale to a size in pixels, by averaging the source pixels each target
+/// Resize: scale to a size in pixels, by averaging the source pixels each target
 /// pixel covers (alpha-weighted, so clear pixels do not darken edges).
 /// Made by [`Resize::new`], [`Resize::contain`] or [`Resize::cover`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

@@ -11,15 +11,15 @@ and cache it in memory and on disk. peko-gpui does the same for GPUI's
 | `KFImage(url)`, `imageView.kf.setImage(with: url)` | `img(url).id(..)` |
 | `.placeholder { .. }` | `.with_loading(..)` (GPUI's own) |
 | `.onFailure { .. }`, a failure image | `.with_fallback(..)` (GPUI's own) |
-| `DownsamplingImageProcessor(size:)` | `img_with(url, \|ask\| ask.resize(Resize::cover(w, h)))` |
-| `.downloadPriority(..)` | `img_with(url, \|ask\| ask.priority(Priority::High))` |
-| `ImageCache.default` | the pipeline's `MemoryStorage` and `DiskStorage` |
-| `diskStorage.config.sizeLimit` | `FileDisk::new(dir, bytes)` |
+| `DownsamplingImageProcessor(size:)` | `img_with(url, \|request\| request.resize(Resize::cover(w, h)))` |
+| `.downloadPriority(..)` | `img_with(url, \|request\| request.priority(Priority::High))` |
+| `ImageCache.default` | the pipeline's `MemoryCache` and `DiskCache` |
+| `diskStorage.config.sizeLimit` | `FileCache::new(dir, bytes)` |
 | `.cacheMemoryOnly` | a pipeline without a disk, as `Pipeline::new()` is |
 | `ImagePrefetcher(urls:).start()` | `pipeline.request(url).prefetch()` for each URL |
 | `DownloadTask.cancel()`, `.cancelOnDisappear(true)` | nothing to call; see below |
 | `KingfisherManager.shared.retrieveImage(with:)` | `pipeline.request(url).start()`, then await the `Task` |
-| `ImageDataProvider` | a request type and `impl Load<R>` |
+| `ImageDataProvider` | a request type and `impl Loader<S>` |
 
 ## What's different
 

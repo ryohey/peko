@@ -1,7 +1,8 @@
 use crate::Image;
 use std::sync::Arc;
 
-/// Why an image could not be had: the request's kind and what went wrong.
+/// Error: why an image could not be had, by the source's kind and what
+/// went wrong.
 #[derive(Debug, Clone)]
 pub struct Error {
     kind: &'static str,
@@ -16,8 +17,8 @@ impl Error {
         }
     }
 
-    /// The [`crate::Request::KIND`] of the request that failed.
-    pub fn request_kind(&self) -> &'static str {
+    /// The [`crate::Source::KIND`] of the source that failed.
+    pub fn source_kind(&self) -> &'static str {
         self.kind
     }
 
@@ -35,5 +36,5 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A finished request: its image, or why there is none.
+/// Outcome: a finished task's image, or why there is none.
 pub type Outcome = Result<Arc<Image>, Arc<Error>>;

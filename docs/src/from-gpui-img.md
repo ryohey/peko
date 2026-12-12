@@ -33,7 +33,7 @@ GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
 | --- | --- | --- |
 | The same image in several views | Loaded once | Loaded once |
 | Memory | Every image stays until the app removes it, or until its `image_cache(..)` element goes | Up to a byte limit, least recently drawn out first |
-| Disk cache | None | With `FileDisk` |
+| Disk cache | None | With `FileCache` |
 | Size in memory | As large as the file | The size you ask for, with `Resize` |
 | An image scrolled out of a list | Keeps loading | Its load is skipped, or its download stops |
 | Priority | None | Per image, with `Priority` |
@@ -57,6 +57,6 @@ GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
   request.
 - **HTTP.** GPUI fetches through the app's HTTP client. peko fetches with
   ureq, so the app's proxy and headers don't apply. To use your own
-  client, register a `Load<Url>`.
+  client, register a `Loader<Url>`.
 - **The id.** GPUI's `img` redraws without an id. peko-gpui keeps its
   load in element state, so each image needs an `.id(..)`.

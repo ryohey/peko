@@ -34,7 +34,7 @@ struct Room {
     night: bool,
 }
 
-impl Request for Room {
+impl Source for Room {
     const KIND: &'static str = "test/room";
 }
 
@@ -50,7 +50,7 @@ struct Painter {
     fail: bool,
 }
 
-impl Load<Room> for Painter {
+impl Loader<Room> for Painter {
     fn revision(&self, _: &Room) -> Revision {
         self.revision
             .as_ref()
@@ -98,7 +98,7 @@ fn a_request_alone_finds_its_registered_loader() {
         night: false,
     };
     let error = pipeline.request(room.clone()).wait().unwrap_err();
-    assert_eq!(error.request_kind(), "test/room");
+    assert_eq!(error.source_kind(), "test/room");
     let painter = Painter::default();
     pipeline.register::<Room>(painter.clone());
     assert!(pipeline.request(room.clone()).wait().is_ok());
@@ -106,11 +106,11 @@ fn a_request_alone_finds_its_registered_loader() {
     // A string asks for a URL, a path for a file.
     let url = pipeline.request("https://example.com/a.png");
     assert_eq!(
-        url.key().request::<Url>(),
+        url.key().source::<Url>(),
         Some(&Url("https://example.com/a.png".into()))
     );
     let file = pipeline.request(Path::new("a.png"));
-    assert_eq!(file.key().request_kind(), "peko/file");
+    assert_eq!(file.key().source_kind(), "peko/file");
 }
 
 /// Run a future on this thread, parked between wakes.
@@ -196,7 +196,7 @@ fn processing_is_part_of_the_key_and_tells_the_target() {
 /// Inverts red, counting its runs.
 struct Invert(Arc<AtomicUsize>);
 
-impl Process for Invert {
+impl Processor for Invert {
     fn id(&self) -> &str {
         "invert-red"
     }
@@ -217,7 +217,10 @@ fn custom_steps_run_in_order_and_are_keyed_by_their_id() {
     let runs = Arc::new(AtomicUsize::new(0));
     let painter = Painter::default();
     let rooms = pipeline().register(painter.clone());
-    let room = Room { id: 3, night: false };
+    let room = Room {
+        id: 3,
+        night: false,
+    };
     let inverted = rooms
         .request(room.clone())
         .resize(Resize::contain(4, 4))
@@ -261,7 +264,7 @@ fn a_task_dropped_before_its_load_starts_skips_it() {
         ..Painter::default()
     };
     struct OneLane(Painter);
-    impl Load<Room> for OneLane {
+    impl Loader<Room> for OneLane {
         fn lane(&self, _: &Room) -> Lane {
             Lane::new("one", 1)
         }
@@ -343,7 +346,7 @@ fn a_load_dropped_once_loaded_is_still_cached() {
 #[test]
 fn a_loader_sees_its_load_cancelled() {
     struct Waits(Arc<AtomicUsize>);
-    impl Load<Room> for Waits {
+    impl Loader<Room> for Waits {
         fn load(&self, _: &Room, cx: &LoadContext) -> Result<Loaded, BoxError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             for _ in 0..2000 {
@@ -365,7 +368,7 @@ fn a_loader_sees_its_load_cancelled() {
     }
     drop(task);
     settle(&pipeline);
-    // Cancelled, not failed: no failure is kept for the request.
+    // Cancelled, not failed: no failure is kept for the source.
     assert!(rooms.request(room).cached().is_none());
 }
 
@@ -384,7 +387,7 @@ fn a_failure_is_answered_from_memory_then_retried() {
         night: false,
     };
     let error = rooms.request(room.clone()).wait().unwrap_err();
-    assert_eq!(error.request_kind(), "test/room");
+    assert_eq!(error.source_kind(), "test/room");
     assert_eq!(error.message(), "no paint");
     assert!(rooms.request(room.clone()).wait().is_err());
     assert_eq!(painter.loads.load(Ordering::SeqCst), 1);
@@ -397,7 +400,7 @@ fn a_failure_is_answered_from_memory_then_retried() {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 struct Thumbnail(Room);
 
-impl Request for Thumbnail {
+impl Source for Thumbnail {
     const KIND: &'static str = "test/thumbnail";
 }
 
@@ -405,26 +408,26 @@ impl Request for Thumbnail {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 struct Picture(Room);
 
-impl Request for Picture {
+impl Source for Picture {
     const KIND: &'static str = "test/picture";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 struct Render(Room);
 
-impl Request for Render {
+impl Source for Render {
     const KIND: &'static str = "test/render";
 }
 
-impl Load<Picture> for Painter {
-    fn load(&self, request: &Picture, cx: &LoadContext) -> Result<Loaded, BoxError> {
-        Load::<Room>::load(self, &request.0, cx)
+impl Loader<Picture> for Painter {
+    fn load(&self, source: &Picture, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        Loader::<Room>::load(self, &source.0, cx)
     }
 }
 
-impl Load<Render> for Painter {
-    fn load(&self, request: &Render, cx: &LoadContext) -> Result<Loaded, BoxError> {
-        Load::<Room>::load(self, &request.0, cx)
+impl Loader<Render> for Painter {
+    fn load(&self, source: &Render, cx: &LoadContext) -> Result<Loaded, BoxError> {
+        Loader::<Room>::load(self, &source.0, cx)
     }
 }
 
@@ -433,11 +436,11 @@ struct Thumbnails {
     renders: Images<Render>,
 }
 
-impl Load<Thumbnail> for Thumbnails {
-    fn load(&self, request: &Thumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
+impl Loader<Thumbnail> for Thumbnails {
+    fn load(&self, source: &Thumbnail, _: &LoadContext) -> Result<Loaded, BoxError> {
         Ok(Loaded::Alternatives(vec![
-            self.pictures.alternative(Picture(request.0.clone())),
-            self.renders.alternative(Render(request.0.clone())),
+            self.pictures.alternative(Picture(source.0.clone())),
+            self.renders.alternative(Render(source.0.clone())),
         ]))
     }
 }
@@ -481,7 +484,7 @@ fn alternatives_are_tried_in_order() {
         }))
         .wait()
         .unwrap_err();
-    assert_eq!(error.request_kind(), "test/thumbnail");
+    assert_eq!(error.source_kind(), "test/thumbnail");
     assert_eq!(
         error.message(),
         "test/picture: no paint; test/render: no paint"
@@ -497,7 +500,7 @@ fn disk_keeps_images_per_revision_across_pipelines() {
             ..Painter::default()
         };
         let pipeline = Pipeline::builder()
-            .disk(FileDisk::new(&folder.0, u64::MAX))
+            .disk(FileCache::new(&folder.0, u64::MAX))
             .build();
         (pipeline.register(painter.clone()), painter)
     };
@@ -517,7 +520,7 @@ fn disk_keeps_images_per_revision_across_pipelines() {
 fn an_unknown_revision_stays_in_memory() {
     let folder = Folder::new("unknown");
     let rooms = Pipeline::builder()
-        .disk(FileDisk::new(&folder.0, u64::MAX))
+        .disk(FileCache::new(&folder.0, u64::MAX))
         .build()
         .register(Painter::default());
     rooms
@@ -562,7 +565,7 @@ fn files_load_again_when_they_change() {
     let path = folder.0.join("a.raw");
     std::fs::write(&path, Raw.encode(&solid(3, 3, [1, 2, 3, 255])).unwrap()).unwrap();
     let files = Pipeline::builder()
-        .disk(FileDisk::new(folder.0.join("cache"), u64::MAX))
+        .disk(FileCache::new(folder.0.join("cache"), u64::MAX))
         .build()
         .register(FileLoader);
     let image = files.request(FilePath(path.clone())).wait().unwrap();
@@ -617,7 +620,7 @@ fn downloads_png_and_keeps_its_original_on_disk() {
     let folder = Folder::new("url");
     let pipeline = || {
         let pipeline = Pipeline::builder()
-            .disk(FileDisk::new(&folder.0, u64::MAX))
+            .disk(FileCache::new(&folder.0, u64::MAX))
             .build();
         pipeline.register(UrlLoader::default());
         pipeline
@@ -660,7 +663,7 @@ fn downloads_jpeg() {
 fn a_failed_download_is_not_written_to_disk() {
     let folder = Folder::new("failed-url");
     let pipeline = Pipeline::builder()
-        .disk(FileDisk::new(&folder.0, u64::MAX))
+        .disk(FileCache::new(&folder.0, u64::MAX))
         .build();
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -743,7 +746,7 @@ fn resize_contains_covers_and_averages() {
 fn file_disk_trims_the_least_recently_used() {
     let folder = Folder::new("evict");
     let entry = |i: u32| DiskKey::new(format!("entry {i}"));
-    let probe = FileDisk::new(&folder.0, u64::MAX);
+    let probe = FileCache::new(&folder.0, u64::MAX);
     probe.put(&entry(9), &[0; 100]).unwrap();
     let size = std::fs::read_dir(&folder.0)
         .unwrap()
@@ -755,7 +758,7 @@ fn file_disk_trims_the_least_recently_used() {
         .len();
     std::fs::remove_dir_all(&folder.0).unwrap();
 
-    let disk = FileDisk::new(&folder.0, size * 3 + size / 2);
+    let disk = FileCache::new(&folder.0, size * 3 + size / 2);
     for i in 0..3 {
         disk.put(&entry(i), &[i as u8; 100]).unwrap();
         std::thread::sleep(Duration::from_millis(20));
@@ -777,7 +780,7 @@ fn priority_then_newest_runs_first() {
         ..Painter::default()
     };
     struct Narrow(Painter);
-    impl Load<Room> for Narrow {
+    impl Loader<Room> for Narrow {
         fn lane(&self, _: &Room) -> Lane {
             Lane::new("narrow", 1)
         }
@@ -951,7 +954,7 @@ fn a_cancelled_download_stops_reading() {
 
 #[test]
 fn lru_memory_keeps_the_most_recently_used_within_its_limit() {
-    let memory = LruMemory::new(3 * 64);
+    let memory = LruCache::new(3 * 64);
     let key = |id| Pipeline::new().request(Room { id, night: false }).key();
     let image = || Arc::new(solid(4, 4, [1, 2, 3, 4]));
     for id in 0..3 {
@@ -965,7 +968,7 @@ fn lru_memory_keeps_the_most_recently_used_within_its_limit() {
     );
     assert!(memory.get(&key(0)).is_some());
     memory.invalidate(Arc::new(|key: &CacheKey| {
-        key.request::<Room>().is_some_and(|room| room.id == 0)
+        key.source::<Room>().is_some_and(|room| room.id == 0)
     }));
     assert!(memory.get(&key(0)).is_none());
     assert!(memory.get(&key(3)).is_some());

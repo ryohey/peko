@@ -40,9 +40,9 @@ executor's only thread, because the load it waits for runs on that thread.
 
 ## What changes
 
-- **Memory.** In the browser, memory is `LruMemory`, which keeps the most
+- **Memory.** In the browser, memory is `LruCache`, which keeps the most
   recently used images within a byte limit. On other targets it's
-  `MokaMemory`. Both are `MemoryStorage`, so `PipelineBuilder::memory`
+  `MokaCache`. Both are `MemoryCache`, so `PipelineBuilder::memory`
   takes either.
 - **Disk.** There's no disk in the browser. Leave `disk` unset.
 - **URLs.** Loaders are synchronous, and the browser fetches

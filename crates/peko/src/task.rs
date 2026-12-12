@@ -55,8 +55,10 @@ impl Job {
     }
 }
 
-/// A wait for one image. Dropping every task of a load cancels it: a load
-/// that has not started is skipped, and a loader that checks
+/// Task: a started request, waiting for its image.
+///
+/// Tasks of equal keys share one load. Dropping every task of a load
+/// cancels it: a load that has not started is skipped, and a loader that checks
 /// [`LoadContext::is_cancelled`](crate::LoadContext::is_cancelled), as
 /// `UrlLoader` does between chunks, stops early. A cancelled load is
 /// neither cached nor kept as a failure, and the callbacks given to
