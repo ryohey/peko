@@ -5,7 +5,7 @@ use crate::run::Run;
 use crate::task::Job;
 use crate::{
     Alternative, CacheKey, Decoder, DiskStorage, Encoder, Error, IntoRequest, Lane, Load,
-    MemoryStorage, Outcome, Priority, Raw, Request, Resize, Step, Task,
+    MemoryStorage, Outcome, Priority, Process, Raw, Request, Resize, Step, Task,
 };
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -316,6 +316,11 @@ impl<R: Request> Ask<R> {
 
     pub fn resize(self, resize: Resize) -> Self {
         self.step(Step::Resize(resize))
+    }
+
+    /// Adds processing of your own after the steps before; see [`Process`].
+    pub fn process(self, process: impl Process) -> Self {
+        self.step(Step::custom(process))
     }
 
     pub fn step(mut self, step: Step) -> Self {

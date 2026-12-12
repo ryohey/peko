@@ -44,7 +44,7 @@ pub use key::{CacheKey, DiskKey};
 pub use lane::{Lane, Priority};
 pub use load::{Alternative, BoxError, DiskPolicy, Load, LoadContext, Loaded, Request, Revision};
 pub use pipeline::{Ask, Images, Pipeline, PipelineBuilder};
-pub use process::{Fit, Resize, Step};
+pub use process::{Custom, Fit, Process, Resize, Step};
 #[cfg(feature = "http")]
 pub use standard::UrlLoader;
 pub use standard::{Bytes, BytesLoader, FileLoader, FilePath, IntoRequest, Url};

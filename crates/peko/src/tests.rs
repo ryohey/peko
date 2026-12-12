@@ -193,6 +193,65 @@ fn processing_is_part_of_the_key_and_tells_the_target() {
     assert_eq!(seen[1].1.target, None);
 }
 
+/// Inverts red, counting its runs.
+struct Invert(Arc<AtomicUsize>);
+
+impl Process for Invert {
+    fn id(&self) -> &str {
+        "invert-red"
+    }
+
+    fn process(&self, image: Image) -> Image {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let (width, height) = (image.width(), image.height());
+        let mut rgba = image.into_rgba();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[0] = 255 - pixel[0];
+        }
+        Image::new(width, height, rgba).unwrap()
+    }
+}
+
+#[test]
+fn custom_steps_run_in_order_and_are_keyed_by_their_id() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let painter = Painter::default();
+    let rooms = pipeline().register(painter.clone());
+    let room = Room { id: 3, night: false };
+    let inverted = rooms
+        .request(room.clone())
+        .resize(Resize::contain(4, 4))
+        .process(Invert(runs.clone()))
+        .wait()
+        .unwrap();
+    assert_eq!((inverted.width(), inverted.height()), (4, 2));
+    assert_eq!(inverted.rgba()[0], 255 - 200);
+    // The same steps again come from memory.
+    let again = rooms
+        .request(room.clone())
+        .resize(Resize::contain(4, 4))
+        .process(Invert(runs.clone()))
+        .wait()
+        .unwrap();
+    assert_eq!(again, inverted);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    // Another id is another image; a step from a closure works the same.
+    let half = rooms
+        .request(room.clone())
+        .step(Step::from_fn("halve-red", |image: Image| {
+            let (width, height) = (image.width(), image.height());
+            let mut rgba = image.into_rgba();
+            rgba.chunks_exact_mut(4).for_each(|pixel| pixel[0] /= 2);
+            Image::new(width, height, rgba).unwrap()
+        }))
+        .wait()
+        .unwrap();
+    assert_eq!(half.rgba()[0], 100);
+    assert_eq!(painter.loads.load(Ordering::SeqCst), 2);
+    let key = rooms.request(room).process(Invert(runs)).key();
+    assert_eq!(format!("{:?}", key.steps()), r#"[Custom("invert-red")]"#);
+}
+
 #[test]
 fn a_task_dropped_before_its_load_starts_skips_it() {
     // One thread, held by the first load until the gate opens.

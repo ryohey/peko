@@ -1,19 +1,46 @@
 //! Processing steps: values, so they are part of the cache key.
 
 use crate::Image;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-/// One step of processing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// One step of processing an image after it's decoded. A request's steps
+/// run in order, each on the image the step before made, and they are part
+/// of the image's key in memory and on disk.
+#[derive(Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Step {
+    /// Scale to a size; see [`Resize`].
     Resize(Resize),
+    /// Processing of your own; see [`Process`].
+    Custom(Custom),
 }
 
 impl Step {
+    /// A step that runs `process`.
+    pub fn custom(process: impl Process) -> Self {
+        Step::Custom(Custom(Arc::new(process)))
+    }
+
+    /// A step that runs `process`, named `id` in cache keys. Give each
+    /// processing, and each of its settings, an id of its own, such as
+    /// `"grayscale"` or `"blur/4"`.
+    pub fn from_fn(
+        id: impl Into<String>,
+        process: impl Fn(Image) -> Image + Send + Sync + 'static,
+    ) -> Self {
+        Self::custom(FnProcess {
+            id: id.into(),
+            process,
+        })
+    }
+
     pub(crate) fn apply(&self, image: Image) -> Image {
         match self {
             Step::Resize(resize) => resize.apply(image),
+            Step::Custom(custom) => custom.0.process(image),
         }
     }
 
@@ -21,7 +48,111 @@ impl Step {
     pub(crate) fn target(&self) -> Option<(u32, u32)> {
         match self {
             Step::Resize(resize) => Some((resize.width, resize.height)),
+            Step::Custom(_) => None,
         }
+    }
+}
+
+impl fmt::Debug for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Step::Resize(resize) => f.debug_tuple("Resize").field(resize).finish(),
+            Step::Custom(custom) => f.debug_tuple("Custom").field(&custom.0.id()).finish(),
+        }
+    }
+}
+
+impl Serialize for Step {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Step::Resize(resize) => {
+                serializer.serialize_newtype_variant("Step", 0, "Resize", resize)
+            }
+            Step::Custom(custom) => {
+                serializer.serialize_newtype_variant("Step", 1, "Custom", custom.0.id())
+            }
+        }
+    }
+}
+
+/// Processing of your own, such as rounding corners, a blur, or a filter.
+///
+/// ```
+/// use peko::{Image, Process};
+///
+/// /// Gray, by the average of red, green and blue.
+/// struct Grayscale;
+///
+/// impl Process for Grayscale {
+///     fn id(&self) -> &str {
+///         "grayscale"
+///     }
+///
+///     fn process(&self, image: Image) -> Image {
+///         let (width, height) = (image.width(), image.height());
+///         let mut rgba = image.into_rgba();
+///         for pixel in rgba.chunks_exact_mut(4) {
+///             let gray = ((pixel[0] as u16 + pixel[1] as u16 + pixel[2] as u16) / 3) as u8;
+///             pixel[..3].fill(gray);
+///         }
+///         Image::new(width, height, rgba).expect("same size")
+///     }
+/// }
+/// ```
+pub trait Process: Send + Sync + 'static {
+    /// Names this processing and its settings in cache keys. Two steps
+    /// with the same id are taken to make the same image, so put each
+    /// setting in it, such as `"blur/4"`. Change it when the output
+    /// changes, and the images made before are made again.
+    fn id(&self) -> &str;
+
+    /// Makes the processed image. It runs on the request's lane.
+    fn process(&self, image: Image) -> Image;
+}
+
+/// A [`Process`] in a [`Step`], compared and hashed by its id.
+#[derive(Clone)]
+pub struct Custom(Arc<dyn Process>);
+
+impl Custom {
+    /// The id of the processing.
+    pub fn id(&self) -> &str {
+        self.0.id()
+    }
+}
+
+impl fmt::Debug for Custom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Custom").field(&self.0.id()).finish()
+    }
+}
+
+impl PartialEq for Custom {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id() == other.0.id()
+    }
+}
+
+impl Eq for Custom {}
+
+impl Hash for Custom {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.id().hash(state);
+    }
+}
+
+struct FnProcess<F> {
+    id: String,
+    process: F,
+}
+
+impl<F: Fn(Image) -> Image + Send + Sync + 'static> Process for FnProcess<F> {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn process(&self, image: Image) -> Image {
+        (self.process)(image)
     }
 }
 
