@@ -28,7 +28,7 @@ tests use the same pipeline as the app.
 | Feature | Adds |
 | --- | --- |
 | `png` (default) | PNG decoding, and PNG for stored images |
-| `jpeg` | JPEG decoding |
-| `http` | `UrlLoader` for HTTP and HTTPS, using ureq |
+| `jpeg` (default) | JPEG decoding |
+| `http` | URLs over HTTP and HTTPS with `UrlLoader`, using ureq |
 
 For other data, see [cx-query](https://github.com/ryohey/cx-query).

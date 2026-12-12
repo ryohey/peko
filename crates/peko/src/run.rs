@@ -109,7 +109,7 @@ impl Shared {
     fn decode(&self, bytes: &[u8]) -> Result<Image, String> {
         match self.decoders.iter().find_map(|d| d.decode(bytes)) {
             Some(decoded) => decoded.map_err(|e| e.to_string()),
-            None => Err("unknown image format".into()),
+            None => Err(UNKNOWN_FORMAT.into()),
         }
     }
 
@@ -186,3 +186,14 @@ impl Finish {
         }
     }
 }
+
+/// The formats this build decodes, named when bytes are none of them.
+const UNKNOWN_FORMAT: &str = if cfg!(all(feature = "png", feature = "jpeg")) {
+    "unknown image format (this build reads PNG and JPEG)"
+} else if cfg!(feature = "png") {
+    "unknown image format (this build reads PNG; enable `jpeg` for JPEG)"
+} else if cfg!(feature = "jpeg") {
+    "unknown image format (this build reads JPEG; enable `png` for PNG)"
+} else {
+    "unknown image format (enable peko's `png` or `jpeg` feature)"
+};

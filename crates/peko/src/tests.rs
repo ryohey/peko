@@ -483,7 +483,7 @@ fn bytes_decode_by_their_format() {
         })
         .wait()
         .unwrap_err();
-    assert_eq!(error.message(), "unknown image format");
+    assert!(error.message().starts_with("unknown image format"));
 }
 
 #[cfg(all(feature = "http", feature = "png"))]
@@ -554,7 +554,7 @@ fn a_failed_download_is_not_written_to_disk() {
     let (url, server) = serve_image("200 OK", b"not an image".to_vec());
     let error = pipeline.request(url).wait().unwrap_err();
     server.join().unwrap();
-    assert_eq!(error.message(), "unknown image format");
+    assert!(error.message().starts_with("unknown image format"));
     assert!(!folder.0.exists());
 }
 
@@ -689,4 +689,20 @@ fn priority_then_newest_runs_first() {
         .map(|s| s.0.id)
         .collect();
     assert_eq!(order, [0, 4, 3, 2, 1]);
+}
+
+#[test]
+fn files_and_bytes_load_without_registering_and_a_missing_loader_says_what_to_do() {
+    let folder = Folder::new("builtin");
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let path = folder.0.join("a.raw");
+    std::fs::write(&path, Raw.encode(&solid(2, 2, [4, 5, 6, 255])).unwrap()).unwrap();
+    let pipeline = Pipeline::new();
+    assert!(pipeline.request(path.as_path()).wait().is_ok());
+    let room = Room {
+        id: 1,
+        night: false,
+    };
+    let error = pipeline.request(room).wait().unwrap_err();
+    assert!(error.message().contains("Pipeline::register"));
 }

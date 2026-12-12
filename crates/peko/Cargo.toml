@@ -11,7 +11,7 @@ keywords = ["image", "cache", "thumbnail", "resize"]
 categories = ["multimedia::images", "caching"]
 
 [features]
-default = ["png"]
+default = ["png", "jpeg"]
 png = ["dep:png"]
 jpeg = ["dep:image"]
 http = ["dep:ureq"]

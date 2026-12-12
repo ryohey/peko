@@ -75,10 +75,11 @@ and tied to its entity model, so they stay in apps for now.
 | `peko` | requests, loaders, the pipeline, processing steps, memory and disk storage, codec traits | moka, blake3, serde; codecs and HTTP behind features |
 | `peko-gpui` | `img`, built on gpui's `img(ImageSource::Custom)` | peko, gpui |
 
-`peko` enables PNG support by default. Enable the `http` feature to use
-`UrlLoader` over `ureq`. GPUI support is in the separate `peko-gpui` crate.
+`peko` decodes PNG and JPEG by default. Enable the `http` feature to load
+URLs with `UrlLoader` over `ureq`; it stays off by default so an app that
+reads only files pulls in no HTTP client. GPUI support is in the separate `peko-gpui` crate.
 
-JPEG is available via the `jpeg` feature. An integration
+An integration
 with a UI framework is a crate rather than a feature, so gpui's versions
 never move peko's. `peko` itself knows nothing of gpui: loaders run on
 threads of their own, tests run without a window, and command-line tools
@@ -154,15 +155,14 @@ to throw away.
 
 ### Load an image from a URL
 
-Enable the `http` feature and register `UrlLoader` once. PNG decoding is
-enabled by default. Enable `jpeg` for JPEG URLs.
+Enable the `http` feature; the pipeline then loads URLs with
+`UrlLoader`. PNG and JPEG decode by default.
 
 ```rust,no_run
-use peko::{Pipeline, UrlLoader};
+use peko::Pipeline;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pipeline = Pipeline::builder().build();
-    pipeline.register(UrlLoader::default());
+    let pipeline = Pipeline::new();
     let image = pipeline.request("https://example.com/photo.png").wait()?;
     println!("{} × {}", image.width(), image.height());
     Ok(())
@@ -172,7 +172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Run the [complete example](crates/peko/examples/load_url.rs) with an image URL.
 
 ```sh
-cargo run -p peko --features http,jpeg --example load_url -- "$IMAGE_URL"
+cargo run -p peko --features http --example load_url -- "$IMAGE_URL"
 ```
 
 In GPUI, initialize with this pipeline and pass the URL to
@@ -185,14 +185,13 @@ keeps the original bytes. Use a versioned URL when an image changes.
 Load a local PNG with the default memory cache and an optional disk cache.
 
 ```rust,no_run
-use peko::{FileDisk, FileLoader, Pipeline, Resize};
+use peko::{FileDisk, Pipeline, Resize};
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline = Pipeline::builder()
         .disk(FileDisk::new(PathBuf::from("image-cache"), 512 << 20))
         .build();
-    pipeline.register(FileLoader);
 
     let image = pipeline
         .request(Path::new("photo.png"))

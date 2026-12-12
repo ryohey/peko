@@ -94,6 +94,9 @@ impl Pipeline {
     }
 
     /// Make `loader` the loader of its request type, replacing any before.
+    /// [`FileLoader`](crate::FileLoader), [`BytesLoader`](crate::BytesLoader)
+    /// and, with the `http` feature, [`UrlLoader`](crate::UrlLoader) are
+    /// registered when the pipeline is built.
     /// A request type names one set of images; a different loader serves a
     /// different type.
     pub fn register<R: Request>(&self, loader: impl Load<R>) -> Images<R> {
@@ -205,7 +208,12 @@ impl PipelineBuilder {
         for lane in self.lanes {
             shared.lane(lane);
         }
-        Pipeline(Arc::new(shared))
+        let pipeline = Pipeline(Arc::new(shared));
+        pipeline.register(crate::FileLoader);
+        pipeline.register(crate::BytesLoader);
+        #[cfg(feature = "http")]
+        pipeline.register(crate::UrlLoader::default());
+        pipeline
     }
 }
 
@@ -295,7 +303,7 @@ impl<R: Request> Ask<R> {
     /// Load unless memory has it or the same load is in flight.
     pub fn start(self) -> Task {
         let Some(loader) = self.loader else {
-            let error = Error::new(R::KIND, "no loader registered for this request type");
+            let error = Error::new(R::KIND, missing_loader(R::KIND));
             return Task::ready(Err(Arc::new(error)));
         };
         let shared = self.shared;
@@ -379,5 +387,15 @@ impl<R: Request> std::fmt::Debug for Ask<R> {
             .field("key", &self.key())
             .field("priority", &self.priority)
             .finish_non_exhaustive()
+    }
+}
+
+/// Why a request has no loader, and what to do about it.
+fn missing_loader(kind: &str) -> String {
+    match kind {
+        "peko/url" => "no loader for URLs: enable peko's `http` feature, or register a \
+                       `Load<Url>` over your own HTTP client"
+            .to_owned(),
+        _ => format!("no loader registered for `{kind}`: register one with `Pipeline::register`"),
     }
 }
