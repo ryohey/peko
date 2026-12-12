@@ -3,6 +3,7 @@
 [Introduction](introduction.md)
 
 - [Getting started](getting-started.md)
+- [Coming from expo-image and Kingfisher](from-mobile.md)
 
 # Guide
 

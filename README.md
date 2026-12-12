@@ -14,16 +14,16 @@ From this repository, fetch a PNG and print its dimensions.
 cargo run --locked -p peko --features http --example load_url -- https://httpbin.org/image/png
 ```
 
-To use the pipeline in Rust, register a loader once and pass it a request.
-The same pipeline also works in command-line tools and background tasks.
+To use the pipeline in Rust, pass it a request. File paths and bytes load
+without setup, and URLs too with the `http` feature. The same pipeline
+also works in command-line tools and background tasks.
 
 ```rust,no_run
-use peko::{FileLoader, Pipeline, Resize};
+use peko::{Pipeline, Resize};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pipeline = Pipeline::builder().build();
-    pipeline.register(FileLoader);
+    let pipeline = Pipeline::new();
     let image = pipeline
         .request(Path::new("photo.png"))
         .resize(Resize::contain(192, 128))
@@ -33,8 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Use `UrlLoader::default()` for URLs. Enable `http` for HTTP and HTTPS,
-and `jpeg` for JPEG decoding. PNG is enabled by default.
+Enable `http` to load HTTP and HTTPS URLs. PNG and JPEG decode by
+default. If you know expo-image or Kingfisher,
+[Coming from expo-image and Kingfisher](https://ryohey.github.io/peko/from-mobile.html)
+maps their names to the ones here.
 
 ## Crates
 
@@ -43,8 +45,8 @@ and `jpeg` for JPEG decoding. PNG is enabled by default.
 | [`peko`](https://github.com/ryohey/peko/tree/main/crates/peko) | Typed image requests, loaders, resizing, and memory and disk caches |
 | [`peko-gpui`](https://github.com/ryohey/peko/tree/main/crates/peko-gpui) | A GPUI `Img` backed by the same pipeline |
 
-In GPUI, call `peko_gpui::init(cx, pipeline)` once. With `UrlLoader`
-registered, a view can render `peko_gpui::img(url).id("cover")`.
+In GPUI, call `peko_gpui::init(cx, pipeline)` once. With the `http`
+feature, a view can render `peko_gpui::img(url).id("cover")`.
 
 See [the design notes](https://github.com/ryohey/peko/blob/main/DESIGN.md) for custom loaders, disk storage, and
 why peko grew out of a thumbnail grid. For typed data queries, see
