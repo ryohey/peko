@@ -1,7 +1,7 @@
 [package]
 name = "peko"
 description = "Image loading with typed sources, processing, and memory and disk caches, modeled on Kingfisher, SDWebImage, and Nuke"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 readme.workspace = true
