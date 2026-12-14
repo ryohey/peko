@@ -7,19 +7,29 @@ so switching is mostly one `use` line.
 
 ## Which GPUI
 
-peko-gpui builds on [`gpui`](https://crates.io/crates/gpui), the crate Zed
-publishes. gpui-kit 0.13 still builds on `gpui-pre` 0.3.16 or GPUI Fast,
-whose types don't mix with `gpui`'s, so the two can't share an app yet.
-Once gpui-kit moves to the official crate, peko-gpui drops into a gpui-kit
-app as it is. An app on the official `gpui` can switch today.
+gpui-kit 1.0 and peko-gpui both build on [`gpui`](https://crates.io/crates/gpui)
+0.3, the crate Zed publishes. In a gpui-kit app with the default features,
+peko-gpui drops in as it is.
+
+gpui-kit's `gpui-fast` feature builds on GPUI Fast instead. Its types
+don't mix with `gpui`'s, so peko-gpui can't be used in those apps.
 
 ## Switching
 
-Call `init` once when the app starts, then import peko's `img` in place
-of GPUI's:
+Add peko next to gpui-kit:
+
+```toml
+[dependencies]
+gpui-kit = "1"
+peko = { version = "0.1", features = ["http"] }
+peko-gpui = "0.1"
+```
+
+Call `init` once when the app starts, then import peko's `img` after
+gpui-kit's glob, so it takes the place of GPUI's:
 
 ```rust,ignore
-use gpui::*;
+use gpui_kit::*;
 use peko_gpui::img; // in place of gpui's img
 
 peko_gpui::init(cx, peko::Pipeline::new());
@@ -30,6 +40,8 @@ img("https://example.com/cover.png")
     .object_fit(ObjectFit::Cover)
     .with_fallback(|| div().child("No cover").into_any_element())
 ```
+
+In an app that uses `gpui` without gpui-kit, write `use gpui::*;` instead.
 
 Sizing, `object_fit`, rounding, `with_loading`, and `with_fallback` are
 GPUI's, so the code after `img(..)` stays as it is. URLs need peko's
