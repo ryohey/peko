@@ -26,6 +26,8 @@ jobs:
           persist-credentials: false
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Cache the Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
@@ -50,6 +52,8 @@ jobs:
           persist-credentials: false
       - name: Set up the pinned Rust toolchain for the browser
         run: rustup target add wasm32-unknown-unknown
+      - name: Cache the Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Lint the workspace for the browser
         run: cargo clippy --locked --workspace --target wasm32-unknown-unknown -- -D warnings
       - name: Lint every format for the browser
