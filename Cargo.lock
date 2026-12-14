@@ -3674,7 +3674,7 @@ dependencies = [
 
 [[package]]
 name = "peko"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "image",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "peko-gpui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "futures-channel",
