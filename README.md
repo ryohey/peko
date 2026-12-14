@@ -21,6 +21,9 @@ peko = { version = "0.1", features = ["http"] }
 peko-gpui = "0.1"
 ```
 
+peko-gpui builds on Zed's [`gpui`](https://crates.io/crates/gpui) 0.3, the
+same crate gpui-kit 1.0 uses, so it works in gpui-kit apps too.
+
 Call `init` once when the app starts, then use peko's `img` in place of
 GPUI's.
 
@@ -38,6 +41,8 @@ img("https://example.com/cover.png")
 
 `img` returns GPUI's own `Img`, so sizing, fit, `with_loading`, and
 `with_fallback` work as with `gpui::img`. Give each image an `.id(..)`.
+In a gpui-kit app, `use gpui_kit::*;` takes the place of `use gpui::*;`. See
+[Coming from gpui-kit's img](https://ryohey.github.io/peko/from-gpui-img.html).
 To ask for a size or a priority, use `img_with`:
 
 ```rust,ignore

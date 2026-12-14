@@ -3,7 +3,8 @@
 `peko_gpui::img` draws peko's images in GPUI. It returns GPUI's own
 `Img`, so the rest of the element is written as with `gpui::img`.
 `peko-gpui` builds on [`gpui`](https://crates.io/crates/gpui) 0.3, the crate
-Zed publishes.
+Zed publishes, and so does gpui-kit 1.0, so the two work in the same app.
+See [Coming from gpui-kit's img](from-gpui-img.md).
 
 ## Set up
 
